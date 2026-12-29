@@ -266,15 +266,23 @@ export default function OrderSummaryClient({
           </div>
           <div className="flex items-center justify-between text-xs text-gray-600">
             <span>Delivery Charge</span>
-            <span className="font-semibold text-[#212121]">
-              {formatINR(cart.deliveryCharge)}
-            </span>
+            {Number(cart.deliveryCharge) === 0 ? (
+              <span className="font-bold text-[#388E3C]">FREE</span>
+            ) : (
+              <span className="font-semibold text-[#212121]">
+                {formatINR(cart.deliveryCharge)}
+              </span>
+            )}
           </div>
           <div className="flex items-center justify-between text-xs text-gray-600">
             <span>Packaging Charge</span>
-            <span className="font-semibold text-[#212121]">
-              {formatINR(cart.packagingCharge)}
-            </span>
+            {Number(cart.packagingCharge) === 0 ? (
+              <span className="font-bold text-[#388E3C]">FREE</span>
+            ) : (
+              <span className="font-semibold text-[#212121]">
+                {formatINR(cart.packagingCharge)}
+              </span>
+            )}
           </div>
           <div className="flex items-center justify-between pt-2.5 border-t border-[#E0E0E0]">
             <span className="text-base font-bold text-[#212121]">
@@ -289,7 +297,7 @@ export default function OrderSummaryClient({
           </div>
         </div>
 
-        {/* Admin-Only Stock Deduction Control (Completely Hidden for Regular Customers) */}
+        {/* Admin-Only Stock Deduction Control */}
         {isAdmin && (
           <div className="bg-white border border-[#E0E0E0] rounded-md p-4">
             <p className="text-[11px] font-bold uppercase tracking-wider text-gray-500 mb-2">

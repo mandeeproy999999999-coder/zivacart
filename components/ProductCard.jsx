@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import Image from 'next/image';
 import { Minus, Plus } from 'lucide-react';
 import { useCart, makeCartKey } from '@/context/CartContext';
@@ -9,6 +9,21 @@ import { formatINR, getDiscountPercent } from '@/lib/constants';
 export default function ProductCard({ product, onOpenDetail }) {
   const { getItemQuantity, addItem, incrementItem, decrementItem } = useCart();
 
+  const productImages = useMemo(() => {
+    if (Array.isArray(product.images) && product.images.length > 0) {
+      return product.images.map((img) => img.url).filter(Boolean);
+    }
+    return product.imageUrl ? [product.imageUrl] : [];
+  }, [product.images, product.imageUrl]);
+
+  const [activeImageIdx, setActiveImageIdx] = useState(0);
+  const touchStartXRef = useRef(null);
+  const swipedRef = useRef(false);
+
+  useEffect(() => {
+    setActiveImageIdx(0);
+  }, [product._id]);
+
   const variants = useMemo(() => {
     if (Array.isArray(product.variants) && product.variants.length > 0) {
       return product.variants;
@@ -16,7 +31,6 @@ export default function ProductCard({ product, onOpenDetail }) {
     return [{ size: 'Standard', stock: product.inStock === false ? 0 : 10 }];
   }, [product.variants, product.inStock]);
 
-  // Default to the first in-stock variant, or the first variant if all are out
   const defaultSize = useMemo(() => {
     const firstAvailable = variants.find((v) => v.stock > 0);
     return (firstAvailable || variants[0]).size;
@@ -33,19 +47,52 @@ export default function ProductCard({ product, onOpenDetail }) {
   const activeVariant =
     variants.find((v) => v.size === selectedSize) || variants[0];
   const activeStock = Math.max(0, Number(activeVariant?.stock) || 0);
-  const totalProductStock = variants.reduce((s, v) => s + (Number(v.stock) || 0), 0);
+  const totalProductStock = variants.reduce(
+    (s, v) => s + (Number(v.stock) || 0),
+    0
+  );
   const isProductOutOfStock = product.inStock === false || totalProductStock <= 0;
   const isSelectedSizeOut = isProductOutOfStock || activeStock <= 0;
 
   const showSizePills =
     variants.length > 1 ||
-    (variants.length === 1 &&
-      variants[0].size.toLowerCase() !== 'standard');
+    (variants.length === 1 && variants[0].size.toLowerCase() !== 'standard');
 
   const cartKey = makeCartKey(product._id, activeVariant.size);
   const quantity = getItemQuantity(product._id, activeVariant.size);
   const atStockLimit = quantity >= activeStock;
   const discount = getDiscountPercent(product.price, product.mrp);
+  const currentImgSrc = productImages[activeImageIdx] || product.imageUrl;
+
+  function handleTouchStart(e) {
+    if (productImages.length <= 1) return;
+    touchStartXRef.current = e.touches[0].clientX;
+    swipedRef.current = false;
+  }
+
+  function handleTouchEnd(e) {
+    if (productImages.length <= 1 || touchStartXRef.current === null) return;
+    const deltaX = e.changedTouches[0].clientX - touchStartXRef.current;
+    touchStartXRef.current = null;
+    if (Math.abs(deltaX) > 35) {
+      swipedRef.current = true;
+      if (deltaX < 0) {
+        setActiveImageIdx((prev) => (prev + 1) % productImages.length);
+      } else {
+        setActiveImageIdx(
+          (prev) => (prev - 1 + productImages.length) % productImages.length
+        );
+      }
+    }
+  }
+
+  function handleCardOpen() {
+    if (swipedRef.current) {
+      swipedRef.current = false;
+      return;
+    }
+    onOpenDetail(product);
+  }
 
   return (
     <article className="bg-white border border-[#E0E0E0] rounded-md overflow-hidden flex flex-col justify-between">
@@ -54,7 +101,7 @@ export default function ProductCard({ product, onOpenDetail }) {
         <div
           role="button"
           tabIndex={0}
-          onClick={() => onOpenDetail(product)}
+          onClick={handleCardOpen}
           onKeyDown={(e) => {
             if (e.key === 'Enter' || e.key === ' ') {
               e.preventDefault();
@@ -63,10 +110,14 @@ export default function ProductCard({ product, onOpenDetail }) {
           }}
           className="cursor-pointer focus:outline-none group"
         >
-          {/* 1:1 Square Product Photo (Lazy Loaded) */}
-          <div className="relative w-full aspect-square bg-[#FAFAFA] overflow-hidden border-b border-[#F1F3F6]">
+          {/* 1:1 Square Product Photo (Swipeable if multiple photos) */}
+          <div
+            onTouchStart={handleTouchStart}
+            onTouchEnd={handleTouchEnd}
+            className="relative w-full aspect-square bg-[#FAFAFA] overflow-hidden border-b border-[#F1F3F6]"
+          >
             <Image
-              src={product.imageUrl}
+              src={currentImgSrc}
               alt={product.title}
               fill
               loading="lazy"
@@ -84,6 +135,25 @@ export default function ProductCard({ product, onOpenDetail }) {
               <span className="absolute top-1.5 left-1.5 bg-[#388E3C] text-white text-[10px] font-bold px-1.5 py-0.5 rounded-sm">
                 {discount}% OFF
               </span>
+            )}
+            {productImages.length > 1 && (
+              <>
+                <span className="absolute top-1.5 right-1.5 bg-black/60 text-white text-[10px] font-semibold px-1.5 py-0.5 rounded-sm">
+                  {activeImageIdx + 1}/{productImages.length}
+                </span>
+                <div className="absolute bottom-1.5 left-1/2 -translate-x-1/2 flex items-center gap-1 bg-black/35 px-1.5 py-0.5 rounded-full">
+                  {productImages.map((_, idx) => (
+                    <span
+                      key={idx}
+                      className={`h-1.5 rounded-full transition-all ${
+                        idx === activeImageIdx
+                          ? 'w-3 bg-white'
+                          : 'w-1.5 bg-white/60'
+                      }`}
+                    />
+                  ))}
+                </div>
+              </>
             )}
           </div>
 

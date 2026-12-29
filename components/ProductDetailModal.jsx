@@ -1,8 +1,15 @@
 'use client';
 
-import { useEffect, useState, useMemo } from 'react';
+import { useEffect, useState, useMemo, useRef } from 'react';
 import Image from 'next/image';
-import { Minus, Plus, X, ShoppingBag } from 'lucide-react';
+import {
+  Minus,
+  Plus,
+  X,
+  ShoppingBag,
+  ChevronLeft,
+  ChevronRight,
+} from 'lucide-react';
 import { useCart, makeCartKey } from '@/context/CartContext';
 import { formatINR, getDiscountPercent } from '@/lib/constants';
 
@@ -14,6 +21,18 @@ export default function ProductDetailModal({ product, settings, onClose }) {
     decrementItem,
     setIsCartOpen,
   } = useCart();
+
+  const sliderRef = useRef(null);
+
+  const productImages = useMemo(() => {
+    if (!product) return [];
+    if (Array.isArray(product.images) && product.images.length > 0) {
+      return product.images.map((img) => img.url).filter(Boolean);
+    }
+    return product.imageUrl ? [product.imageUrl] : [];
+  }, [product]);
+
+  const [activeSlide, setActiveSlide] = useState(0);
 
   const variants = useMemo(() => {
     if (!product) return [];
@@ -33,6 +52,10 @@ export default function ProductDetailModal({ product, settings, onClose }) {
 
   useEffect(() => {
     setSelectedSize(defaultSize);
+    setActiveSlide(0);
+    if (sliderRef.current) {
+      sliderRef.current.scrollTo({ left: 0, behavior: 'auto' });
+    }
   }, [defaultSize, product?._id]);
 
   useEffect(() => {
@@ -50,6 +73,27 @@ export default function ProductDetailModal({ product, settings, onClose }) {
 
   if (!product) return null;
 
+  function scrollToSlide(index) {
+    const clamped = Math.max(0, Math.min(productImages.length - 1, index));
+    setActiveSlide(clamped);
+    if (sliderRef.current) {
+      sliderRef.current.scrollTo({
+        left: clamped * sliderRef.current.clientWidth,
+        behavior: 'smooth',
+      });
+    }
+  }
+
+  function handleSliderScroll() {
+    if (!sliderRef.current) return;
+    const width = sliderRef.current.clientWidth;
+    if (width <= 0) return;
+    const nextIdx = Math.round(sliderRef.current.scrollLeft / width);
+    if (nextIdx !== activeSlide) {
+      setActiveSlide(nextIdx);
+    }
+  }
+
   const activeVariant =
     variants.find((v) => v.size === selectedSize) ||
     variants[0] || { size: 'Standard', stock: 0 };
@@ -60,8 +104,7 @@ export default function ProductDetailModal({ product, settings, onClose }) {
 
   const showSizePills =
     variants.length > 1 ||
-    (variants.length === 1 &&
-      variants[0].size.toLowerCase() !== 'standard');
+    (variants.length === 1 && variants[0].size.toLowerCase() !== 'standard');
 
   const cartKey = makeCartKey(product._id, activeVariant.size);
   const quantity = getItemQuantity(product._id, activeVariant.size);
@@ -101,20 +144,113 @@ export default function ProductDetailModal({ product, settings, onClose }) {
 
         {/* Scrollable Content */}
         <div className="overflow-y-auto flex-1">
-          <div className="relative w-full aspect-square max-h-[340px] bg-[#FAFAFA] border-b border-[#F1F3F6] mx-auto">
-            <Image
-              src={product.imageUrl}
-              alt={product.title}
-              fill
-              sizes="(max-width: 768px) 100vw, 512px"
-              className={`object-contain p-2 ${isProductOut ? 'opacity-60' : ''}`}
-            />
+          {/* Swipeable Multi-Image Gallery */}
+          <div className="relative bg-[#FAFAFA] border-b border-[#F1F3F6]">
+            <div
+              ref={sliderRef}
+              onScroll={handleSliderScroll}
+              className="flex overflow-x-auto snap-x snap-mandatory no-scrollbar scroll-smooth"
+            >
+              {productImages.map((imgUrl, idx) => (
+                <div
+                  key={`${imgUrl}-${idx}`}
+                  className="relative w-full shrink-0 snap-center aspect-square max-h-[340px]"
+                >
+                  <Image
+                    src={imgUrl}
+                    alt={`${product.title} - photo ${idx + 1}`}
+                    fill
+                    sizes="(max-width: 768px) 100vw, 512px"
+                    className={`object-contain p-2 ${isProductOut ? 'opacity-60' : ''}`}
+                  />
+                </div>
+              ))}
+            </div>
+
             {isProductOut && (
               <span className="absolute top-3 left-3 bg-gray-800 text-white text-xs font-semibold px-2.5 py-1 rounded">
                 Out of Stock
               </span>
             )}
+
+            {productImages.length > 1 && (
+              <>
+                <span className="absolute top-3 right-3 bg-black/65 text-white text-[11px] font-semibold px-2 py-0.5 rounded-full">
+                  {activeSlide + 1} / {productImages.length}
+                </span>
+
+                {activeSlide > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => scrollToSlide(activeSlide - 1)}
+                    aria-label="Previous photo"
+                    className="absolute left-2 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-white/90 hover:bg-white border border-[#E0E0E0] shadow flex items-center justify-center text-[#212121]"
+                  >
+                    <ChevronLeft className="w-5 h-5" />
+                  </button>
+                )}
+
+                {activeSlide < productImages.length - 1 && (
+                  <button
+                    type="button"
+                    onClick={() => scrollToSlide(activeSlide + 1)}
+                    aria-label="Next photo"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-white/90 hover:bg-white border border-[#E0E0E0] shadow flex items-center justify-center text-[#212121]"
+                  >
+                    <ChevronRight className="w-5 h-5" />
+                  </button>
+                )}
+
+                {/* Dot Indicators */}
+                <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 flex items-center gap-1.5 bg-black/40 px-2 py-1 rounded-full">
+                  {productImages.map((_, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => scrollToSlide(idx)}
+                      aria-label={`View photo ${idx + 1}`}
+                      className={`h-2 rounded-full transition-all ${
+                        idx === activeSlide
+                          ? 'w-4 bg-white'
+                          : 'w-2 bg-white/60 hover:bg-white/85'
+                      }`}
+                    />
+                  ))}
+                </div>
+              </>
+            )}
           </div>
+
+          {/* Clickable Thumbnail Strip when multiple photos */}
+          {productImages.length > 1 && (
+            <div className="flex items-center gap-2 px-4 py-2 bg-white border-b border-[#F1F3F6] overflow-x-auto no-scrollbar">
+              {productImages.map((imgUrl, idx) => (
+                <button
+                  key={`${imgUrl}-thumb-${idx}`}
+                  type="button"
+                  onClick={() => scrollToSlide(idx)}
+                  style={
+                    idx === activeSlide
+                      ? { borderColor: 'var(--brand-primary, #880E4F)' }
+                      : undefined
+                  }
+                  className={`relative w-12 h-12 rounded overflow-hidden shrink-0 border-2 bg-[#FAFAFA] ${
+                    idx === activeSlide
+                      ? ''
+                      : 'border-[#E0E0E0] opacity-75 hover:opacity-100'
+                  }`}
+                >
+                  <Image
+                    src={imgUrl}
+                    alt={`Thumbnail ${idx + 1}`}
+                    fill
+                    sizes="48px"
+                    className="object-cover"
+                  />
+                </button>
+              ))}
+            </div>
+          )}
 
           <div className="p-4 space-y-3">
             <h2 className="text-base sm:text-lg font-semibold text-[#212121] leading-snug">
@@ -165,7 +301,8 @@ export default function ProductDetailModal({ product, settings, onClose }) {
                         style={
                           isSelected && !vOut
                             ? {
-                                backgroundColor: 'var(--brand-primary, #880E4F)',
+                                backgroundColor:
+                                  'var(--brand-primary, #880E4F)',
                                 borderColor: 'var(--brand-primary, #880E4F)',
                               }
                             : undefined

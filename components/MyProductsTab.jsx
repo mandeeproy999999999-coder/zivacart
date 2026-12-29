@@ -1,7 +1,8 @@
 'use client';
 
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useRef } from 'react';
 import Image from 'next/image';
+import imageCompression from 'browser-image-compression';
 import {
   Search,
   Pencil,
@@ -11,8 +12,15 @@ import {
   Loader2,
   PackageOpen,
   AlertTriangle,
+  Star,
 } from 'lucide-react';
-import { formatINR } from '@/lib/constants';
+import {
+  formatINR,
+  SIZE_UNITS,
+  MAX_PRODUCT_IMAGES,
+  formatSizeWithUnit,
+  parseSizeAndUnit,
+} from '@/lib/constants';
 
 export default function MyProductsTab({
   products,
@@ -23,6 +31,8 @@ export default function MyProductsTab({
   onProductDeleted,
   onNotify,
 }) {
+  const editFileInputRef = useRef(null);
+
   const [search, setSearch] = useState('');
   const [togglingId, setTogglingId] = useState('');
   const [editingProduct, setEditingProduct] = useState(null);
@@ -32,8 +42,10 @@ export default function MyProductsTab({
     price: '',
     mrp: '',
     description: '',
-    variants: [{ size: 'Standard', stock: '10' }],
+    images: [],
+    variants: [{ sizeValue: 'Standard', unit: '', customUnit: '', stock: '10' }],
   });
+  const [uploadingEditImages, setUploadingEditImages] = useState(false);
   const [savingEdit, setSavingEdit] = useState(false);
 
   const [showAddCategory, setShowAddCategory] = useState(false);
@@ -49,7 +61,8 @@ export default function MyProductsTab({
     return products.filter(
       (p) =>
         p.title?.toLowerCase().includes(q) ||
-        p.category?.toLowerCase().includes(q)
+        p.category?.toLowerCase().includes(q) ||
+        p.variants?.some((v) => v.size?.toLowerCase().includes(q))
     );
   }, [products, search]);
 
@@ -91,11 +104,31 @@ export default function MyProductsTab({
   function openEditModal(product) {
     const existingVariants =
       Array.isArray(product.variants) && product.variants.length > 0
-        ? product.variants.map((v) => ({
-            size: v.size,
-            stock: String(v.stock ?? 0),
+        ? product.variants.map((v) => {
+            const parsed = parseSizeAndUnit(v.size);
+            return {
+              ...parsed,
+              stock: String(v.stock ?? 0),
+            };
+          })
+        : [
+            {
+              sizeValue: 'Standard',
+              unit: '',
+              customUnit: '',
+              stock: product.inStock === false ? '0' : '10',
+            },
+          ];
+
+    const existingImages =
+      Array.isArray(product.images) && product.images.length > 0
+        ? product.images.map((img) => ({
+            url: img.url,
+            publicId: img.publicId || '',
           }))
-        : [{ size: 'Standard', stock: product.inStock === false ? '0' : '10' }];
+        : product.imageUrl
+          ? [{ url: product.imageUrl, publicId: product.imagePublicId || '' }]
+          : [];
 
     setEditingProduct(product);
     setShowAddCategory(false);
@@ -106,6 +139,7 @@ export default function MyProductsTab({
       price: String(product.price ?? ''),
       mrp: product.mrp ? String(product.mrp) : '',
       description: product.description || '',
+      images: existingImages,
       variants: existingVariants,
     });
   }
@@ -113,7 +147,10 @@ export default function MyProductsTab({
   function addEditVariantRow() {
     setEditForm((f) => ({
       ...f,
-      variants: [...f.variants, { size: '', stock: '10' }],
+      variants: [
+        ...f.variants,
+        { sizeValue: '', unit: 'ml', customUnit: '', stock: '10' },
+      ],
     }));
   }
 
@@ -134,6 +171,95 @@ export default function MyProductsTab({
           ? f.variants.filter((_, idx) => idx !== index)
           : f.variants,
     }));
+  }
+
+  function removeEditImage(index) {
+    setEditForm((f) => {
+      if (f.images.length <= 1) {
+        onNotify?.('Product must have at least 1 photo.', 'error');
+        return f;
+      }
+      return {
+        ...f,
+        images: f.images.filter((_, idx) => idx !== index),
+      };
+    });
+  }
+
+  function makeEditImageCover(index) {
+    if (index === 0) return;
+    setEditForm((f) => {
+      const next = [...f.images];
+      const [chosen] = next.splice(index, 1);
+      return { ...f, images: [chosen, ...next] };
+    });
+  }
+
+  async function handleEditImageUpload(e) {
+    const selectedFiles = Array.from(e.target.files || []);
+    if (selectedFiles.length === 0) return;
+
+    const remaining = MAX_PRODUCT_IMAGES - editForm.images.length;
+    if (remaining <= 0) {
+      onNotify?.(`Maximum ${MAX_PRODUCT_IMAGES} photos allowed.`, 'error');
+      if (editFileInputRef.current) editFileInputRef.current.value = '';
+      return;
+    }
+
+    const toUpload = selectedFiles.slice(0, remaining);
+    setUploadingEditImages(true);
+    const uploaded = [];
+
+    try {
+      for (let i = 0; i < toUpload.length; i += 1) {
+        const compressed = await imageCompression(toUpload[i], {
+          maxWidthOrHeight: 800,
+          maxSizeMB: 0.08,
+          fileType: 'image/webp',
+          useWebWorker: true,
+        });
+
+        const formData = new FormData();
+        formData.append(
+          'file',
+          new File([compressed], `product-edit-${Date.now()}-${i}.webp`, {
+            type: 'image/webp',
+          })
+        );
+        formData.append('type', 'product');
+
+        const res = await fetch('/api/upload', {
+          method: 'POST',
+          body: formData,
+        });
+        const data = await res.json();
+        if (!res.ok || !data.imageUrl) {
+          throw new Error(data.error || 'Upload failed.');
+        }
+
+        uploaded.push({
+          url: data.imageUrl,
+          publicId: data.imagePublicId || '',
+        });
+      }
+
+      setEditForm((f) => ({
+        ...f,
+        images: [...f.images, ...uploaded],
+      }));
+      onNotify?.(
+        `Added ${uploaded.length} photo${uploaded.length > 1 ? 's' : ''}. Tap Save Changes to apply.`,
+        'success'
+      );
+    } catch (err) {
+      if (uploaded.length > 0) {
+        setEditForm((f) => ({ ...f, images: [...f.images, ...uploaded] }));
+      }
+      onNotify?.(err.message || 'Could not upload photo.', 'error');
+    } finally {
+      setUploadingEditImages(false);
+      if (editFileInputRef.current) editFileInputRef.current.value = '';
+    }
   }
 
   async function handleQuickAddCategory() {
@@ -166,15 +292,28 @@ export default function MyProductsTab({
 
   async function handleSaveEdit(e) {
     e.preventDefault();
-    if (!editingProduct || savingEdit) return;
+    if (!editingProduct || savingEdit || uploadingEditImages) return;
+
+    if (editForm.images.length === 0) {
+      onNotify?.('Product must have at least 1 photo.', 'error');
+      return;
+    }
 
     const seen = new Set();
     const cleanedVariants = [];
     for (const row of editForm.variants) {
-      const sizeName = String(row.size || '').trim();
+      if (row.unit === 'custom' && !String(row.customUnit || '').trim()) {
+        onNotify?.('Please enter your custom unit (or select a unit).', 'error');
+        return;
+      }
+      const sizeName = formatSizeWithUnit(
+        row.sizeValue,
+        row.unit,
+        row.customUnit
+      );
       const stockNum = Math.floor(Number(row.stock));
       if (!sizeName) {
-        onNotify?.('Every size row needs a size name.', 'error');
+        onNotify?.('Every size row needs a size value.', 'error');
         return;
       }
       const key = sizeName.toLowerCase();
@@ -201,6 +340,7 @@ export default function MyProductsTab({
           price: Number(editForm.price),
           mrp: editForm.mrp.trim() ? Number(editForm.mrp) : null,
           description: editForm.description.trim(),
+          images: editForm.images,
           variants: cleanedVariants,
         }),
       });
@@ -231,7 +371,7 @@ export default function MyProductsTab({
 
       onProductDeleted?.(deletingProduct._id);
       setDeletingProduct(null);
-      onNotify?.('Product & photo deleted.', 'success');
+      onNotify?.('Product & photos deleted.', 'success');
     } catch (err) {
       onNotify?.(err.message || 'Could not delete product.', 'error');
     } finally {
@@ -248,7 +388,7 @@ export default function MyProductsTab({
           type="search"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search your products..."
+          placeholder="Search by name, category, or size..."
           className="w-full min-h-[46px] pl-10 pr-9 rounded-lg bg-white border border-[#E0E0E0] text-sm text-[#212121] focus:outline-none focus:border-[#880E4F]"
         />
         {search && (
@@ -296,7 +436,7 @@ export default function MyProductsTab({
           <p className="text-xs text-gray-500 mt-1">
             {products.length === 0
               ? 'Switch to "Add Product" to upload your first item.'
-              : 'Try searching by another name or category.'}
+              : 'Try searching by another name, size, or category.'}
           </p>
         </div>
       ) : (
@@ -308,6 +448,10 @@ export default function MyProductsTab({
               Array.isArray(product.variants) && product.variants.length > 0
                 ? product.variants
                 : [{ size: 'Standard', stock: inStock ? 10 : 0 }];
+            const photoCount =
+              Array.isArray(product.images) && product.images.length > 0
+                ? product.images.length
+                : 1;
 
             return (
               <div
@@ -323,6 +467,11 @@ export default function MyProductsTab({
                       sizes="64px"
                       className={`object-cover ${!inStock ? 'opacity-50' : ''}`}
                     />
+                    {photoCount > 1 && (
+                      <span className="absolute bottom-0.5 right-0.5 bg-black/70 text-white text-[9px] font-bold px-1 rounded">
+                        {photoCount}
+                      </span>
+                    )}
                   </div>
 
                   <div className="flex-1 min-w-0">
@@ -423,7 +572,7 @@ export default function MyProductsTab({
         </div>
       )}
 
-      {/* Quick Edit Modal (with Sizes & Remaining Stock) */}
+      {/* Quick Edit Modal (with Photos + Size/Unit & Remaining Stock) */}
       {editingProduct && (
         <div
           role="dialog"
@@ -453,6 +602,93 @@ export default function MyProductsTab({
               onSubmit={handleSaveEdit}
               className="p-4 space-y-3.5 overflow-y-auto pb-safe"
             >
+              {/* Multi-Image Manager */}
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="text-xs font-bold text-[#212121]">
+                    Product Photos ({editForm.images.length}/{MAX_PRODUCT_IMAGES}
+                    )
+                  </label>
+                  {uploadingEditImages && (
+                    <span className="text-[11px] font-semibold text-[#880E4F] flex items-center gap-1">
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                      Uploading...
+                    </span>
+                  )}
+                </div>
+
+                <input
+                  ref={editFileInputRef}
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  onChange={handleEditImageUpload}
+                  className="hidden"
+                />
+
+                <div className="grid grid-cols-4 gap-2">
+                  {editForm.images.map((img, idx) => (
+                    <div
+                      key={`${img.url}-${idx}`}
+                      className={`relative aspect-square rounded overflow-hidden border bg-[#FAFAFA] ${
+                        idx === 0
+                          ? 'border-2 border-[#880E4F]'
+                          : 'border-[#E0E0E0]'
+                      }`}
+                    >
+                      <Image
+                        src={img.url}
+                        alt={`Photo ${idx + 1}`}
+                        fill
+                        sizes="96px"
+                        className="object-cover"
+                      />
+                      {idx === 0 ? (
+                        <span
+                          className="absolute bottom-0.5 left-0.5 text-[9px] font-bold text-white px-1 rounded"
+                          style={{
+                            backgroundColor: 'var(--brand-primary, #880E4F)',
+                          }}
+                        >
+                          Cover
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => makeEditImageCover(idx)}
+                          className="absolute bottom-0.5 left-0.5 bg-black/70 text-white text-[9px] font-semibold px-1 rounded flex items-center gap-0.5"
+                        >
+                          <Star className="w-2 h-2" />
+                          Cover
+                        </button>
+                      )}
+                      {editForm.images.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => removeEditImage(idx)}
+                          aria-label={`Remove photo ${idx + 1}`}
+                          className="absolute top-0.5 right-0.5 w-5 h-5 rounded-full bg-black/70 hover:bg-red-600 text-white flex items-center justify-center"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+
+                  {editForm.images.length < MAX_PRODUCT_IMAGES && (
+                    <button
+                      type="button"
+                      disabled={uploadingEditImages}
+                      onClick={() => editFileInputRef.current?.click()}
+                      className="aspect-square rounded border-2 border-dashed border-gray-300 bg-[#F1F3F6] hover:bg-gray-100 disabled:opacity-50 flex flex-col items-center justify-center gap-0.5 text-gray-600"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span className="text-[10px] font-semibold">Add</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
               <div>
                 <label className="block text-xs font-bold text-[#212121] mb-1">
                   Product Name
@@ -518,7 +754,9 @@ export default function MyProductsTab({
                       type="button"
                       disabled={addingCategory || !newCategoryName.trim()}
                       onClick={handleQuickAddCategory}
-                      style={{ backgroundColor: 'var(--brand-primary, #880E4F)' }}
+                      style={{
+                        backgroundColor: 'var(--brand-primary, #880E4F)',
+                      }}
                       className="min-h-[38px] px-3 rounded disabled:opacity-50 text-white text-xs font-bold shrink-0"
                     >
                       {addingCategory ? '...' : 'Add'}
@@ -562,11 +800,11 @@ export default function MyProductsTab({
                 </div>
               </div>
 
-              {/* Sizes & Remaining Quantity Editor */}
+              {/* Size, Unit & Remaining Quantity Editor */}
               <div className="pt-2 border-t border-[#F1F3F6]">
                 <div className="flex items-center justify-between mb-1.5">
                   <label className="text-xs font-bold text-[#212121]">
-                    Sizes &amp; Remaining Quantity
+                    Size, Unit &amp; Remaining Quantity
                   </label>
                   <button
                     type="button"
@@ -581,40 +819,74 @@ export default function MyProductsTab({
 
                 <div className="space-y-2">
                   {editForm.variants.map((row, idx) => (
-                    <div key={idx} className="flex items-center gap-2">
-                      <input
-                        type="text"
-                        required
-                        maxLength={40}
-                        value={row.size}
-                        onChange={(e) =>
-                          updateEditVariant(idx, 'size', e.target.value)
-                        }
-                        placeholder="Size (e.g., 50ml)"
-                        className="flex-1 min-h-[42px] px-3 rounded border border-[#E0E0E0] text-sm focus:outline-none focus:border-[#880E4F]"
-                      />
-                      <input
-                        type="number"
-                        inputMode="numeric"
-                        min="0"
-                        step="1"
-                        required
-                        value={row.stock}
-                        onChange={(e) =>
-                          updateEditVariant(idx, 'stock', e.target.value)
-                        }
-                        placeholder="Qty"
-                        className="w-20 min-h-[42px] px-2.5 rounded border border-[#E0E0E0] text-sm font-semibold focus:outline-none focus:border-[#880E4F]"
-                      />
-                      {editForm.variants.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => removeEditVariantRow(idx)}
-                          aria-label="Remove size"
-                          className="w-9 h-10 rounded border border-[#E0E0E0] bg-[#F1F3F6] text-gray-500 hover:text-red-600 flex items-center justify-center shrink-0"
+                    <div
+                      key={idx}
+                      className="p-2 rounded bg-[#F1F3F6]/70 border border-[#E0E0E0] space-y-1.5"
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          required
+                          maxLength={30}
+                          value={row.sizeValue}
+                          onChange={(e) =>
+                            updateEditVariant(idx, 'sizeValue', e.target.value)
+                          }
+                          placeholder="Size (500)"
+                          className="flex-1 min-w-0 min-h-[40px] px-2.5 rounded border border-[#E0E0E0] bg-white text-sm focus:outline-none focus:border-[#880E4F]"
+                        />
+                        <select
+                          value={row.unit}
+                          onChange={(e) =>
+                            updateEditVariant(idx, 'unit', e.target.value)
+                          }
+                          aria-label="Size unit"
+                          className="w-20 min-h-[40px] px-1.5 rounded border border-[#E0E0E0] bg-white text-xs font-semibold focus:outline-none focus:border-[#880E4F]"
                         >
-                          <X className="w-4 h-4" />
-                        </button>
+                          {SIZE_UNITS.map((u) => (
+                            <option key={u} value={u}>
+                              {u}
+                            </option>
+                          ))}
+                          <option value="custom">Custom</option>
+                          <option value="">None</option>
+                        </select>
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          min="0"
+                          step="1"
+                          required
+                          value={row.stock}
+                          onChange={(e) =>
+                            updateEditVariant(idx, 'stock', e.target.value)
+                          }
+                          placeholder="Qty"
+                          className="w-16 min-h-[40px] px-2 rounded border border-[#E0E0E0] bg-white text-sm font-semibold focus:outline-none focus:border-[#880E4F]"
+                        />
+                        {editForm.variants.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => removeEditVariantRow(idx)}
+                            aria-label="Remove size"
+                            className="w-8 h-10 rounded border border-[#E0E0E0] bg-white text-gray-500 hover:text-red-600 flex items-center justify-center shrink-0"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
+
+                      {row.unit === 'custom' && (
+                        <input
+                          type="text"
+                          maxLength={15}
+                          value={row.customUnit}
+                          onChange={(e) =>
+                            updateEditVariant(idx, 'customUnit', e.target.value)
+                          }
+                          placeholder="Custom unit (e.g., oz, pack)"
+                          className="w-full min-h-[36px] px-2.5 rounded border border-[#E0E0E0] bg-white text-xs focus:outline-none focus:border-[#880E4F]"
+                        />
                       )}
                     </div>
                   ))}
@@ -645,7 +917,7 @@ export default function MyProductsTab({
                 </button>
                 <button
                   type="submit"
-                  disabled={savingEdit}
+                  disabled={savingEdit || uploadingEditImages}
                   style={{ backgroundColor: 'var(--brand-primary, #880E4F)' }}
                   className="flex-1 min-h-[46px] rounded hover:opacity-95 disabled:opacity-60 text-white text-sm font-bold flex items-center justify-center gap-1.5"
                 >
@@ -686,7 +958,7 @@ export default function MyProductsTab({
                   Delete this product?
                 </h2>
                 <p className="text-xs text-gray-600 mt-1 leading-relaxed">
-                  &quot;{deletingProduct.title}&quot; and its photo will be
+                  &quot;{deletingProduct.title}&quot; and all its photos will be
                   permanently removed from your store.
                 </p>
               </div>

@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { connectDB } from '@/lib/mongodb';
 import Product, { normalizeProduct } from '@/models/Product';
 import { getAdminSession } from '@/lib/auth';
+import { MAX_PRODUCT_IMAGES } from '@/lib/constants';
 
 export const dynamic = 'force-dynamic';
 
@@ -53,12 +54,39 @@ function parseAndValidateVariants(rawVariants) {
   return { variants: cleaned, error: null };
 }
 
+function parseAndValidateImages(rawImages, fallbackUrl, fallbackPublicId) {
+  let list = [];
+  if (Array.isArray(rawImages) && rawImages.length > 0) {
+    list = rawImages
+      .filter((img) => img && typeof img.url === 'string' && img.url.trim())
+      .slice(0, MAX_PRODUCT_IMAGES)
+      .map((img) => ({
+        url: img.url.trim(),
+        publicId: String(img.publicId || '').trim(),
+      }));
+  } else if (fallbackUrl && String(fallbackUrl).trim()) {
+    list = [
+      {
+        url: String(fallbackUrl).trim(),
+        publicId: String(fallbackPublicId || '').trim(),
+      },
+    ];
+  }
+
+  if (list.length === 0) {
+    return { images: null, error: 'Please upload at least one product photo.' };
+  }
+
+  return { images: list, error: null };
+}
+
 export async function GET(request) {
   try {
     await connectDB();
 
     const { searchParams } = new URL(request.url);
     const category = searchParams.get('category')?.trim();
+    const size = searchParams.get('size')?.trim();
     const search = searchParams.get('search')?.trim();
     const includeAll = searchParams.get('all') === 'true';
 
@@ -68,12 +96,17 @@ export async function GET(request) {
       query.category = category;
     }
 
+    if (size && size !== 'All') {
+      query['variants.size'] = size;
+    }
+
     if (search) {
       const regex = new RegExp(escapeRegex(search), 'i');
       query.$or = [
         { title: regex },
         { category: regex },
         { description: regex },
+        { 'variants.size': regex },
       ];
     }
 
@@ -113,8 +146,6 @@ export async function POST(request) {
         ? Number(body.mrp)
         : null;
     const description = body.description?.trim() || '';
-    const imageUrl = body.imageUrl?.trim();
-    const imagePublicId = body.imagePublicId?.trim() || '';
 
     if (!title) {
       return NextResponse.json(
@@ -144,11 +175,13 @@ export async function POST(request) {
       );
     }
 
-    if (!imageUrl) {
-      return NextResponse.json(
-        { error: 'Please upload a product photo first.' },
-        { status: 400 }
-      );
+    const { images, error: imageError } = parseAndValidateImages(
+      body.images,
+      body.imageUrl,
+      body.imagePublicId
+    );
+    if (imageError) {
+      return NextResponse.json({ error: imageError }, { status: 400 });
     }
 
     const { variants, error: variantError } = parseAndValidateVariants(
@@ -169,8 +202,9 @@ export async function POST(request) {
       price,
       mrp: mrp && mrp > price ? mrp : null,
       description,
-      imageUrl,
-      imagePublicId,
+      imageUrl: images[0].url,
+      imagePublicId: images[0].publicId,
+      images,
       variants,
       inStock,
     });

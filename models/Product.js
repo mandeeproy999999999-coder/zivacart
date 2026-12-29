@@ -18,6 +18,22 @@ const VariantSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const ProductImageSchema = new mongoose.Schema(
+  {
+    url: {
+      type: String,
+      required: true,
+      trim: true,
+    },
+    publicId: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+  },
+  { _id: false }
+);
+
 const ProductSchema = new mongoose.Schema(
   {
     title: {
@@ -65,6 +81,10 @@ const ProductSchema = new mongoose.Schema(
       default: '',
       trim: true,
     },
+    images: {
+      type: [ProductImageSchema],
+      default: [],
+    },
     variants: {
       type: [VariantSchema],
       default: () => [{ size: 'Standard', stock: 10 }],
@@ -84,8 +104,8 @@ ProductSchema.index({ title: 'text', category: 'text', description: 'text' });
 ProductSchema.index({ createdAt: -1 });
 
 /**
- * Backward-compatible helper: guarantees every product has a clean variants array
- * and accurate inStock flag (defaults legacy products without variants to Standard).
+ * Backward-compatible helper: guarantees every product has a clean images array,
+ * primary imageUrl, clean variants array, and accurate inStock flag.
  */
 export function normalizeProduct(doc) {
   if (!doc) return null;
@@ -106,6 +126,28 @@ export function normalizeProduct(doc) {
           },
         ];
 
+  const rawImages = Array.isArray(plain.images) ? plain.images : [];
+  let images = rawImages
+    .filter((img) => img && typeof img.url === 'string' && img.url.trim())
+    .map((img) => ({
+      url: img.url.trim(),
+      publicId: String(img.publicId || '').trim(),
+    }));
+
+  if (images.length === 0 && plain.imageUrl) {
+    images = [
+      {
+        url: String(plain.imageUrl).trim(),
+        publicId: String(plain.imagePublicId || '').trim(),
+      },
+    ];
+  }
+
+  const primaryImage = images[0] || {
+    url: String(plain.imageUrl || '').trim(),
+    publicId: String(plain.imagePublicId || '').trim(),
+  };
+
   const totalStock = variants.reduce((sum, v) => sum + v.stock, 0);
   const inStock = plain.inStock !== false && totalStock > 0;
 
@@ -116,8 +158,9 @@ export function normalizeProduct(doc) {
     price: Number(plain.price) || 0,
     mrp: plain.mrp ? Number(plain.mrp) : null,
     description: plain.description || '',
-    imageUrl: plain.imageUrl || '',
-    imagePublicId: plain.imagePublicId || '',
+    imageUrl: primaryImage.url,
+    imagePublicId: primaryImage.publicId,
+    images,
     variants,
     inStock,
     createdAt: plain.createdAt ? new Date(plain.createdAt).toISOString() : null,

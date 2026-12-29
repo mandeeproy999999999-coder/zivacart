@@ -3,9 +3,33 @@ import mongoose from 'mongoose';
 import { connectDB } from '@/lib/mongodb';
 import Product, { normalizeProduct } from '@/models/Product';
 import { getAdminSession } from '@/lib/auth';
-import { deleteFromCloudinary } from '@/lib/cloudinary';
+import {
+  deleteFromCloudinary,
+  extractCloudinaryPublicId,
+} from '@/lib/cloudinary';
+import { MAX_PRODUCT_IMAGES } from '@/lib/constants';
 
 export const dynamic = 'force-dynamic';
+
+function collectProductPublicIds(productDoc) {
+  const ids = new Set();
+  if (!productDoc) return ids;
+
+  const primaryId =
+    String(productDoc.imagePublicId || '').trim() ||
+    extractCloudinaryPublicId(productDoc.imageUrl);
+  if (primaryId) ids.add(primaryId);
+
+  if (Array.isArray(productDoc.images)) {
+    for (const img of productDoc.images) {
+      const pubId =
+        String(img?.publicId || '').trim() ||
+        extractCloudinaryPublicId(img?.url);
+      if (pubId) ids.add(pubId);
+    }
+  }
+  return ids;
+}
 
 function parseAndValidateVariants(rawVariants) {
   if (!Array.isArray(rawVariants) || rawVariants.length === 0) {
@@ -162,7 +186,6 @@ export async function PATCH(request, { params }) {
     } else if (body.inStock !== undefined) {
       const nextInStock = Boolean(body.inStock);
       updates.inStock = nextInStock;
-      // Keep variants synchronized when quick-toggling stock in My Products
       const normalized = normalizeProduct(existing);
       const totalStock = normalized.variants.reduce((sum, v) => sum + v.stock, 0);
       if (nextInStock && totalStock === 0) {
@@ -173,13 +196,69 @@ export async function PATCH(request, { params }) {
       }
     }
 
-    if (body.imageUrl && body.imageUrl !== existing.imageUrl) {
-      const oldPublicId = existing.imagePublicId;
-      updates.imageUrl = String(body.imageUrl).trim();
-      updates.imagePublicId = String(body.imagePublicId || '').trim();
-      if (oldPublicId && oldPublicId !== updates.imagePublicId) {
-        deleteFromCloudinary(oldPublicId).catch((err) =>
-          console.error('Old Cloudinary image cleanup failed:', err)
+    // Multi-image update with guaranteed Cloudinary cleanup for removed photos
+    if (Array.isArray(body.images)) {
+      const cleanedImages = body.images
+        .filter((img) => img && typeof img.url === 'string' && img.url.trim())
+        .slice(0, MAX_PRODUCT_IMAGES)
+        .map((img) => {
+          const url = img.url.trim();
+          const publicId =
+            String(img.publicId || '').trim() ||
+            extractCloudinaryPublicId(url);
+          return { url, publicId };
+        });
+
+      if (cleanedImages.length === 0) {
+        return NextResponse.json(
+          { error: 'At least one product photo is required.' },
+          { status: 400 }
+        );
+      }
+
+      const oldPublicIds = collectProductPublicIds(existing);
+      const newPublicIds = new Set(
+        cleanedImages.map((img) => img.publicId).filter(Boolean)
+      );
+
+      const removedIds = Array.from(oldPublicIds).filter(
+        (oldId) => !newPublicIds.has(oldId)
+      );
+
+      if (removedIds.length > 0) {
+        await Promise.allSettled(
+          removedIds.map((oldId) =>
+            deleteFromCloudinary(oldId).catch((err) =>
+              console.error('Old Cloudinary image cleanup failed:', err)
+            )
+          )
+        );
+      }
+
+      updates.images = cleanedImages;
+      updates.imageUrl = cleanedImages[0].url;
+      updates.imagePublicId = cleanedImages[0].publicId;
+    } else if (body.imageUrl && body.imageUrl !== existing.imageUrl) {
+      const oldPublicIds = collectProductPublicIds(existing);
+      const nextUrl = String(body.imageUrl).trim();
+      const nextPublicId =
+        String(body.imagePublicId || '').trim() ||
+        extractCloudinaryPublicId(nextUrl);
+
+      updates.imageUrl = nextUrl;
+      updates.imagePublicId = nextPublicId;
+      updates.images = [{ url: nextUrl, publicId: nextPublicId }];
+
+      const removedIds = Array.from(oldPublicIds).filter(
+        (oldId) => oldId !== nextPublicId
+      );
+      if (removedIds.length > 0) {
+        await Promise.allSettled(
+          removedIds.map((oldId) =>
+            deleteFromCloudinary(oldId).catch((err) =>
+              console.error('Old Cloudinary image cleanup failed:', err)
+            )
+          )
         );
       }
     }
@@ -217,17 +296,25 @@ export async function DELETE(_request, { params }) {
       return NextResponse.json({ error: 'Product not found.' }, { status: 404 });
     }
 
-    if (product.imagePublicId) {
-      try {
-        await deleteFromCloudinary(product.imagePublicId);
-      } catch (cloudErr) {
-        console.error('Cloudinary delete warning:', cloudErr);
-      }
-    }
+    // Delete EVERY Cloudinary image belonging to this product (using publicId or URL fallback)
+    const publicIdsToDelete = collectProductPublicIds(product);
+
+    const deletionResults = await Promise.allSettled(
+      Array.from(publicIdsToDelete).map((pubId) =>
+        deleteFromCloudinary(pubId).catch((cloudErr) => {
+          console.error(`Cloudinary delete warning for ${pubId}:`, cloudErr);
+          return { result: 'error', publicId: pubId };
+        })
+      )
+    );
 
     await Product.findByIdAndDelete(id);
 
-    return NextResponse.json({ deleted: true, id });
+    return NextResponse.json({
+      deleted: true,
+      id,
+      deletedImagesCount: deletionResults.length,
+    });
   } catch (error) {
     console.error('DELETE /api/products/[id] error:', error);
     return NextResponse.json(

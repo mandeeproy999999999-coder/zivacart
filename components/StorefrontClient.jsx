@@ -27,6 +27,7 @@ export default function StorefrontClient({
   const [error, setError] = useState(initialError);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState('All');
+  const [activeSize, setActiveSize] = useState('All');
   const [selectedProduct, setSelectedProduct] = useState(null);
   const [toast, setToast] = useState({ message: '', type: 'success' });
 
@@ -82,6 +83,32 @@ export default function StorefrontClient({
     }
   }, [activeCategory, filterCategories]);
 
+  // Dynamically collect all non-Standard sizes available in the active category
+  const availableSizes = useMemo(() => {
+    const sizeSet = new Set();
+    for (const product of products) {
+      if (activeCategory !== 'All' && product.category !== activeCategory) {
+        continue;
+      }
+      const variants = Array.isArray(product.variants) ? product.variants : [];
+      for (const v of variants) {
+        const label = String(v?.size || '').trim();
+        if (label && label.toLowerCase() !== 'standard') {
+          sizeSet.add(label);
+        }
+      }
+    }
+    return Array.from(sizeSet).sort((a, b) =>
+      a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })
+    );
+  }, [products, activeCategory]);
+
+  useEffect(() => {
+    if (activeSize !== 'All' && !availableSizes.includes(activeSize)) {
+      setActiveSize('All');
+    }
+  }, [activeSize, availableSizes]);
+
   const refreshProducts = useCallback(async () => {
     setLoading(true);
     setError('');
@@ -115,14 +142,23 @@ export default function StorefrontClient({
       const categoryMatch =
         activeCategory === 'All' || product.category === activeCategory;
       if (!categoryMatch) return false;
+
+      if (activeSize !== 'All') {
+        const hasSize =
+          Array.isArray(product.variants) &&
+          product.variants.some((v) => v.size === activeSize);
+        if (!hasSize) return false;
+      }
+
       if (!q) return true;
       return (
         product.title?.toLowerCase().includes(q) ||
         product.category?.toLowerCase().includes(q) ||
-        product.description?.toLowerCase().includes(q)
+        product.description?.toLowerCase().includes(q) ||
+        product.variants?.some((v) => v.size?.toLowerCase().includes(q))
       );
     });
-  }, [products, activeCategory, searchQuery]);
+  }, [products, activeCategory, activeSize, searchQuery]);
 
   const bannerSrc = settings?.bannerUrl || '/banner.jpg';
   const showBanner = settings?.showBanner !== false;
@@ -174,6 +210,61 @@ export default function StorefrontClient({
         onSelectCategory={setActiveCategory}
       />
 
+      {/* Horizontal Size Filter Strip (shown when products have sizes like 500 ml, 1 Kg, etc.) */}
+      {availableSizes.length > 0 && (
+        <div className="bg-[#FAFAFA] border-b border-[#E0E0E0]">
+          <div className="max-w-7xl mx-auto px-2 sm:px-4 py-1.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+            <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wide shrink-0 mr-1">
+              Size:
+            </span>
+            <button
+              type="button"
+              onClick={() => setActiveSize('All')}
+              style={
+                activeSize === 'All'
+                  ? {
+                      backgroundColor: 'var(--brand-primary, #880E4F)',
+                      borderColor: 'var(--brand-primary, #880E4F)',
+                    }
+                  : undefined
+              }
+              className={`shrink-0 px-2.5 py-1 rounded-full text-xs font-semibold border transition-colors ${
+                activeSize === 'All'
+                  ? 'text-white'
+                  : 'bg-white text-[#212121] border-[#E0E0E0] hover:bg-gray-100'
+              }`}
+            >
+              All Sizes
+            </button>
+            {availableSizes.map((sz) => {
+              const selected = activeSize === sz;
+              return (
+                <button
+                  key={sz}
+                  type="button"
+                  onClick={() => setActiveSize(sz)}
+                  style={
+                    selected
+                      ? {
+                          backgroundColor: 'var(--brand-primary, #880E4F)',
+                          borderColor: 'var(--brand-primary, #880E4F)',
+                        }
+                      : undefined
+                  }
+                  className={`shrink-0 px-2.5 py-1 rounded-full text-xs font-semibold border transition-colors ${
+                    selected
+                      ? 'text-white'
+                      : 'bg-white text-[#212121] border-[#E0E0E0] hover:bg-gray-100'
+                  }`}
+                >
+                  {sz}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       <main
         className={`flex-1 w-full max-w-7xl mx-auto px-2 sm:px-4 pt-2.5 sm:pt-4 ${
           totalCount > 0 ? 'pb-24' : 'pb-8'
@@ -183,6 +274,7 @@ export default function StorefrontClient({
         <div className="flex items-center justify-between px-1 mb-2 text-xs text-gray-600">
           <span>
             {activeCategory === 'All' ? 'All Products' : activeCategory}
+            {activeSize !== 'All' ? ` · Size: ${activeSize}` : ''}
             {searchQuery.trim() ? ` · "${searchQuery.trim()}"` : ''}
           </span>
           <span className="font-medium">
@@ -230,14 +322,15 @@ export default function StorefrontClient({
             <p className="text-sm text-gray-500 mt-1 max-w-sm mx-auto">
               {products.length === 0
                 ? 'Products added from the admin panel will appear here immediately.'
-                : 'Try a different keyword or switch back to All categories.'}
+                : 'Try a different keyword or reset your category/size filter.'}
             </p>
-            {(searchQuery || activeCategory !== 'All') && (
+            {(searchQuery || activeCategory !== 'All' || activeSize !== 'All') && (
               <button
                 type="button"
                 onClick={() => {
                   setSearchQuery('');
                   setActiveCategory('All');
+                  setActiveSize('All');
                 }}
                 style={{ backgroundColor: 'var(--brand-primary, #880E4F)' }}
                 className="mt-4 min-h-[44px] px-5 rounded text-white text-sm font-semibold"
@@ -298,7 +391,9 @@ export default function StorefrontClient({
           </div>
 
           <div className="pt-3 border-t border-[#F1F3F6] flex flex-col sm:flex-row items-center justify-between gap-2 text-gray-500">
-            <p>{settings?.copyrightText || '© ZIVACART. All rights reserved.'}</p>
+            <p>
+              {settings?.copyrightText || '© ZIVACART. All rights reserved.'}
+            </p>
             <a
               href="/admin"
               className="text-gray-500 hover:underline underline-offset-2"

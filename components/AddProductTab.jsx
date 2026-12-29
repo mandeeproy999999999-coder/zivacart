@@ -7,11 +7,16 @@ import {
   Camera,
   CheckCircle2,
   Loader2,
-  RefreshCw,
   Plus,
   X,
   AlertTriangle,
+  Star,
 } from 'lucide-react';
+import {
+  SIZE_UNITS,
+  MAX_PRODUCT_IMAGES,
+  formatSizeWithUnit,
+} from '@/lib/constants';
 
 export default function AddProductTab({
   categories = [],
@@ -29,9 +34,10 @@ export default function AddProductTab({
   const [price, setPrice] = useState('');
   const [mrp, setMrp] = useState('');
   const [description, setDescription] = useState('');
-  const [variants, setVariants] = useState([{ size: 'Standard', stock: '10' }]);
-  const [imageUrl, setImageUrl] = useState('');
-  const [imagePublicId, setImagePublicId] = useState('');
+  const [variants, setVariants] = useState([
+    { sizeValue: 'Standard', unit: '', customUnit: '', stock: '10' },
+  ]);
+  const [images, setImages] = useState([]); // [{ url, publicId }]
   const [uploading, setUploading] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [uploadInfo, setUploadInfo] = useState('');
@@ -59,7 +65,10 @@ export default function AddProductTab({
   }, [showAddCategory]);
 
   function handleAddVariantRow() {
-    setVariants((prev) => [...prev, { size: '', stock: '10' }]);
+    setVariants((prev) => [
+      ...prev,
+      { sizeValue: '', unit: 'ml', customUnit: '', stock: '10' },
+    ]);
   }
 
   function handleUpdateVariant(index, field, value) {
@@ -72,6 +81,19 @@ export default function AddProductTab({
     setVariants((prev) =>
       prev.length > 1 ? prev.filter((_, idx) => idx !== index) : prev
     );
+  }
+
+  function handleRemoveImage(index) {
+    setImages((prev) => prev.filter((_, idx) => idx !== index));
+  }
+
+  function handleMakeCover(index) {
+    if (index === 0) return;
+    setImages((prev) => {
+      const next = [...prev];
+      const [chosen] = next.splice(index, 1);
+      return [chosen, ...next];
+    });
   }
 
   async function handleAddCategory() {
@@ -135,44 +157,79 @@ export default function AddProductTab({
   }
 
   async function handleFileChange(e) {
-    const rawFile = e.target.files?.[0];
-    if (!rawFile) return;
+    const selectedFiles = Array.from(e.target.files || []);
+    if (selectedFiles.length === 0) return;
+
+    const remainingSlots = MAX_PRODUCT_IMAGES - images.length;
+    if (remainingSlots <= 0) {
+      onNotify?.(
+        `Maximum ${MAX_PRODUCT_IMAGES} photos allowed per product.`,
+        'error'
+      );
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
+
+    const filesToUpload = selectedFiles.slice(0, remainingSlots);
+    if (selectedFiles.length > remainingSlots) {
+      onNotify?.(
+        `Only ${remainingSlots} more photo(s) can be added (max ${MAX_PRODUCT_IMAGES}).`,
+        'error'
+      );
+    }
 
     setUploading(true);
-    setUploadInfo('Compressing & Uploading...');
+    const uploadedBatch = [];
 
     try {
-      const compressedFile = await imageCompression(rawFile, {
-        maxWidthOrHeight: 800,
-        maxSizeMB: 0.08,
-        fileType: 'image/webp',
-        useWebWorker: true,
-      });
+      for (let i = 0; i < filesToUpload.length; i += 1) {
+        const rawFile = filesToUpload[i];
+        setUploadInfo(
+          filesToUpload.length > 1
+            ? `Compressing & uploading ${i + 1} of ${filesToUpload.length}...`
+            : 'Compressing & Uploading...'
+        );
 
-      const formData = new FormData();
-      const uploadFile = new File(
-        [compressedFile],
-        `product-${Date.now()}.webp`,
-        { type: 'image/webp' }
-      );
-      formData.append('file', uploadFile);
-      formData.append('type', 'product');
+        const compressedFile = await imageCompression(rawFile, {
+          maxWidthOrHeight: 800,
+          maxSizeMB: 0.08,
+          fileType: 'image/webp',
+          useWebWorker: true,
+        });
 
-      const res = await fetch('/api/upload', {
-        method: 'POST',
-        body: formData,
-      });
+        const formData = new FormData();
+        const uploadFile = new File(
+          [compressedFile],
+          `product-${Date.now()}-${i}.webp`,
+          { type: 'image/webp' }
+        );
+        formData.append('file', uploadFile);
+        formData.append('type', 'product');
 
-      const data = await res.json();
-      if (!res.ok || !data.imageUrl) {
-        throw new Error(data.error || 'Upload failed.');
+        const res = await fetch('/api/upload', {
+          method: 'POST',
+          body: formData,
+        });
+
+        const data = await res.json();
+        if (!res.ok || !data.imageUrl) {
+          throw new Error(data.error || 'Upload failed.');
+        }
+
+        uploadedBatch.push({
+          url: data.imageUrl,
+          publicId: data.imagePublicId || '',
+        });
       }
 
-      setImageUrl(data.imageUrl);
-      setImagePublicId(data.imagePublicId || '');
-      const kb = Math.max(1, Math.round(compressedFile.size / 1024));
-      setUploadInfo(`Photo ready (${kb} KB WebP)`);
+      setImages((prev) => [...prev, ...uploadedBatch]);
+      setUploadInfo(
+        `${uploadedBatch.length} photo${uploadedBatch.length > 1 ? 's' : ''} added (WebP)`
+      );
     } catch (err) {
+      if (uploadedBatch.length > 0) {
+        setImages((prev) => [...prev, ...uploadedBatch]);
+      }
       setUploadInfo('');
       onNotify?.(
         err.message || 'Could not upload photo. Please try again.',
@@ -190,8 +247,8 @@ export default function AddProductTab({
     e.preventDefault();
     if (publishing || uploading) return;
 
-    if (!imageUrl) {
-      onNotify?.('Please tap the box above to upload a product photo.', 'error');
+    if (images.length === 0) {
+      onNotify?.('Please upload at least one product photo.', 'error');
       return;
     }
 
@@ -211,14 +268,21 @@ export default function AddProductTab({
       return;
     }
 
-    // Validate size rows and block case-insensitive duplicate size names
     const seenSizes = new Set();
     const cleanedVariants = [];
     for (const row of variants) {
-      const sizeName = String(row.size || '').trim();
+      if (row.unit === 'custom' && !String(row.customUnit || '').trim()) {
+        onNotify?.('Please enter your custom unit (or select a unit).', 'error');
+        return;
+      }
+      const sizeName = formatSizeWithUnit(
+        row.sizeValue,
+        row.unit,
+        row.customUnit
+      );
       const stockNum = Math.floor(Number(row.stock));
       if (!sizeName) {
-        onNotify?.('Please fill in every size name (or remove empty rows).', 'error');
+        onNotify?.('Please fill in every size (or remove empty rows).', 'error');
         return;
       }
       const key = sizeName.toLowerCase();
@@ -228,7 +292,10 @@ export default function AddProductTab({
       }
       seenSizes.add(key);
       if (!Number.isFinite(stockNum) || stockNum < 0) {
-        onNotify?.(`Enter a valid quantity (0 or more) for "${sizeName}".`, 'error');
+        onNotify?.(
+          `Enter a valid quantity (0 or more) for "${sizeName}".`,
+          'error'
+        );
         return;
       }
       cleanedVariants.push({ size: sizeName, stock: stockNum });
@@ -246,8 +313,9 @@ export default function AddProductTab({
           mrp: mrp.trim() ? Number(mrp) : null,
           description: description.trim(),
           variants: cleanedVariants,
-          imageUrl,
-          imagePublicId,
+          images,
+          imageUrl: images[0].url,
+          imagePublicId: images[0].publicId,
         }),
       });
 
@@ -260,9 +328,10 @@ export default function AddProductTab({
       setPrice('');
       setMrp('');
       setDescription('');
-      setVariants([{ size: 'Standard', stock: '10' }]);
-      setImageUrl('');
-      setImagePublicId('');
+      setVariants([
+        { sizeValue: 'Standard', unit: '', customUnit: '', stock: '10' },
+      ]);
+      setImages([]);
       setUploadInfo('');
 
       onProductCreated?.(data.product);
@@ -279,16 +348,28 @@ export default function AddProductTab({
   return (
     <>
       <form onSubmit={handlePublish} className="space-y-4">
-        {/* Big Tap-to-Upload Photo Box */}
+        {/* Multi-Image Tap-to-Upload Photo Box */}
         <div className="bg-white border border-[#E0E0E0] rounded-lg p-4">
-          <label className="block text-sm font-bold text-[#212121] mb-2">
-            Product Photo *
-          </label>
+          <div className="flex items-center justify-between mb-2">
+            <label className="text-sm font-bold text-[#212121]">
+              Product Photos *{' '}
+              <span className="font-normal text-xs text-gray-500">
+                ({images.length}/{MAX_PRODUCT_IMAGES})
+              </span>
+            </label>
+            {uploadInfo && !uploading && images.length > 0 && (
+              <span className="text-[11px] font-semibold text-[#388E3C] flex items-center gap-1">
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                {uploadInfo}
+              </span>
+            )}
+          </div>
 
           <input
             ref={fileInputRef}
             type="file"
             accept="image/*"
+            multiple
             onChange={handleFileChange}
             className="hidden"
             id="product-photo-input"
@@ -296,48 +377,90 @@ export default function AddProductTab({
 
           {uploading ? (
             <div
-              className="w-full h-48 rounded-lg border-2 border-dashed bg-gray-50 flex flex-col items-center justify-center gap-2"
+              className="w-full h-44 rounded-lg border-2 border-dashed bg-gray-50 flex flex-col items-center justify-center gap-2"
               style={{
                 borderColor: 'var(--brand-primary, #880E4F)',
                 color: 'var(--brand-primary, #880E4F)',
               }}
             >
               <Loader2 className="w-8 h-8 animate-spin" />
-              <p className="text-sm font-bold">Compressing &amp; Uploading...</p>
+              <p className="text-sm font-bold">
+                {uploadInfo || 'Compressing & Uploading...'}
+              </p>
               <p className="text-xs text-gray-600">
-                Optimizing photo automatically for fast loading
+                Optimizing photos automatically for fast loading
               </p>
             </div>
-          ) : imageUrl ? (
+          ) : images.length > 0 ? (
             <div className="space-y-2.5">
-              <div className="relative w-full aspect-square max-h-60 mx-auto rounded-lg overflow-hidden border border-[#E0E0E0] bg-[#FAFAFA]">
-                <Image
-                  src={imageUrl}
-                  alt="Uploaded product preview"
-                  fill
-                  sizes="320px"
-                  className="object-contain"
-                />
+              <div className="grid grid-cols-3 gap-2">
+                {images.map((img, idx) => (
+                  <div
+                    key={`${img.url}-${idx}`}
+                    className={`relative aspect-square rounded-lg overflow-hidden border bg-[#FAFAFA] ${
+                      idx === 0
+                        ? 'border-2 border-[#880E4F]'
+                        : 'border-[#E0E0E0]'
+                    }`}
+                  >
+                    <Image
+                      src={img.url}
+                      alt={`Product photo ${idx + 1}`}
+                      fill
+                      sizes="140px"
+                      className="object-cover"
+                    />
+                    {idx === 0 ? (
+                      <span
+                        className="absolute bottom-1 left-1 text-[10px] font-bold text-white px-1.5 py-0.5 rounded"
+                        style={{
+                          backgroundColor: 'var(--brand-primary, #880E4F)',
+                        }}
+                      >
+                        Cover
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => handleMakeCover(idx)}
+                        title="Set as Cover photo"
+                        className="absolute bottom-1 left-1 bg-black/65 hover:bg-black/80 text-white text-[10px] font-semibold px-1.5 py-0.5 rounded flex items-center gap-0.5"
+                      >
+                        <Star className="w-2.5 h-2.5" />
+                        Cover
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveImage(idx)}
+                      aria-label={`Remove photo ${idx + 1}`}
+                      className="absolute top-1 right-1 w-6 h-6 rounded-full bg-black/70 hover:bg-red-600 text-white flex items-center justify-center"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+
+                {images.length < MAX_PRODUCT_IMAGES && (
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="aspect-square rounded-lg border-2 border-dashed border-gray-300 bg-[#F1F3F6] hover:bg-gray-100 flex flex-col items-center justify-center gap-1 text-gray-600"
+                  >
+                    <Plus className="w-5 h-5" />
+                    <span className="text-[11px] font-semibold">Add Photo</span>
+                  </button>
+                )}
               </div>
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-[#388E3C] flex items-center gap-1">
-                  <CheckCircle2 className="w-4 h-4" />
-                  {uploadInfo || 'Photo uploaded'}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="min-h-[40px] px-3 rounded border border-[#E0E0E0] bg-[#F1F3F6] text-xs font-semibold text-[#212121] flex items-center gap-1.5"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  Change Photo
-                </button>
-              </div>
+              <p className="text-[11px] text-gray-500">
+                Customers can swipe through all photos. Tap &quot;Cover&quot; on
+                any photo to make it the main image.
+              </p>
             </div>
           ) : (
             <label
               htmlFor="product-photo-input"
-              className="w-full h-48 rounded-lg border-2 border-dashed border-gray-300 bg-[#F1F3F6] hover:bg-gray-100 cursor-pointer flex flex-col items-center justify-center gap-2 text-center px-4 transition-colors"
+              className="w-full h-44 rounded-lg border-2 border-dashed border-gray-300 bg-[#F1F3F6] hover:bg-gray-100 cursor-pointer flex flex-col items-center justify-center gap-2 text-center px-4 transition-colors"
             >
               <div
                 className="w-12 h-12 rounded-full text-white flex items-center justify-center"
@@ -346,10 +469,10 @@ export default function AddProductTab({
                 <Camera className="w-6 h-6" />
               </div>
               <span className="text-sm font-bold text-[#212121]">
-                Tap to Upload Photo
+                Tap to Upload Photos
               </span>
               <span className="text-xs text-gray-500">
-                Pick from gallery or take a photo with camera
+                Select 1 to {MAX_PRODUCT_IMAGES} photos from gallery or camera
               </span>
             </label>
           )}
@@ -564,11 +687,11 @@ export default function AddProductTab({
             </div>
           </div>
 
-          {/* Sizes & Remaining Quantity Section */}
+          {/* Size, Unit & Remaining Quantity Section */}
           <div className="pt-2 border-t border-[#F1F3F6]">
             <div className="flex items-center justify-between mb-2">
               <label className="text-sm font-bold text-[#212121]">
-                Sizes &amp; Remaining Quantity *
+                Size, Unit &amp; Quantity *
               </label>
               <button
                 type="button"
@@ -581,50 +704,87 @@ export default function AddProductTab({
               </button>
             </div>
 
-            <div className="space-y-2">
+            <div className="space-y-2.5">
               {variants.map((row, idx) => (
-                <div key={idx} className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    required
-                    maxLength={40}
-                    value={row.size}
-                    onChange={(e) =>
-                      handleUpdateVariant(idx, 'size', e.target.value)
-                    }
-                    placeholder="Size (e.g., 50ml, Shade 01)"
-                    className="flex-1 min-h-[44px] px-3 rounded border border-[#E0E0E0] text-sm text-[#212121] focus:outline-none focus:border-[#880E4F]"
-                  />
-                  <input
-                    type="number"
-                    inputMode="numeric"
-                    min="0"
-                    step="1"
-                    required
-                    value={row.stock}
-                    onChange={(e) =>
-                      handleUpdateVariant(idx, 'stock', e.target.value)
-                    }
-                    placeholder="Qty"
-                    aria-label="Remaining quantity"
-                    className="w-24 min-h-[44px] px-3 rounded border border-[#E0E0E0] text-sm font-semibold text-[#212121] focus:outline-none focus:border-[#880E4F]"
-                  />
-                  {variants.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveVariantRow(idx)}
-                      aria-label="Remove size row"
-                      className="w-10 h-11 rounded border border-[#E0E0E0] bg-[#F1F3F6] hover:bg-red-50 hover:text-red-600 text-gray-500 flex items-center justify-center shrink-0"
+                <div
+                  key={idx}
+                  className="p-2.5 rounded-lg bg-[#F1F3F6]/70 border border-[#E0E0E0] space-y-2"
+                >
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      required
+                      maxLength={30}
+                      value={row.sizeValue}
+                      onChange={(e) =>
+                        handleUpdateVariant(idx, 'sizeValue', e.target.value)
+                      }
+                      placeholder="Size (e.g., 500)"
+                      aria-label="Size value"
+                      className="flex-1 min-w-0 min-h-[42px] px-3 rounded border border-[#E0E0E0] bg-white text-sm text-[#212121] focus:outline-none focus:border-[#880E4F]"
+                    />
+                    <select
+                      value={row.unit}
+                      onChange={(e) =>
+                        handleUpdateVariant(idx, 'unit', e.target.value)
+                      }
+                      aria-label="Size unit"
+                      className="w-24 min-h-[42px] px-2 rounded border border-[#E0E0E0] bg-white text-sm font-semibold text-[#212121] focus:outline-none focus:border-[#880E4F]"
                     >
-                      <X className="w-4 h-4" />
-                    </button>
+                      {SIZE_UNITS.map((u) => (
+                        <option key={u} value={u}>
+                          {u}
+                        </option>
+                      ))}
+                      <option value="custom">Custom</option>
+                      <option value="">None</option>
+                    </select>
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min="0"
+                      step="1"
+                      required
+                      value={row.stock}
+                      onChange={(e) =>
+                        handleUpdateVariant(idx, 'stock', e.target.value)
+                      }
+                      placeholder="Qty"
+                      aria-label="Remaining quantity"
+                      className="w-20 min-h-[42px] px-2.5 rounded border border-[#E0E0E0] bg-white text-sm font-semibold text-[#212121] focus:outline-none focus:border-[#880E4F]"
+                    />
+                    {variants.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveVariantRow(idx)}
+                        aria-label="Remove size row"
+                        className="w-9 h-10 rounded border border-[#E0E0E0] bg-white hover:bg-red-50 hover:text-red-600 text-gray-500 flex items-center justify-center shrink-0"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+
+                  {row.unit === 'custom' && (
+                    <input
+                      type="text"
+                      maxLength={15}
+                      value={row.customUnit}
+                      onChange={(e) =>
+                        handleUpdateVariant(idx, 'customUnit', e.target.value)
+                      }
+                      placeholder="Enter custom unit (e.g., oz, pack, pair)"
+                      className="w-full min-h-[38px] px-3 rounded border border-[#E0E0E0] bg-white text-xs text-[#212121] focus:outline-none focus:border-[#880E4F]"
+                    />
                   )}
                 </div>
               ))}
             </div>
             <p className="text-[11px] text-gray-500 mt-1.5">
-              Keep &quot;Standard&quot; for single-size items, or add multiple sizes
-              like 50ml, 100ml, or shade names.
+              Example: Size <strong>500</strong> + Unit <strong>ml</strong>{' '}
+              saves as <strong>500 ml</strong> (also appears in storefront size
+              filter). Choose &quot;None&quot; for text sizes like Standard or
+              Shade 01.
             </p>
           </div>
 
@@ -645,7 +805,7 @@ export default function AddProductTab({
               maxLength={1000}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="Shade, weight (ml/g), skin type, or combo details..."
+              placeholder="Shade, skin type, ingredients, or combo details..."
               className="w-full p-3 rounded border border-[#E0E0E0] text-sm text-[#212121] focus:outline-none focus:border-[#880E4F] focus:ring-1 focus:ring-[#880E4F]"
             />
           </div>

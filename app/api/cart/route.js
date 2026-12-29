@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server';
 import { connectDB } from '@/lib/mongodb';
 import TempCart from '@/models/TempCart';
 import { getStoreSettings } from '@/lib/getStoreSettings';
+import { calculateOrderCharges } from '@/lib/constants';
 
 export const dynamic = 'force-dynamic';
 
@@ -41,6 +42,17 @@ export async function POST(request) {
       );
     }
 
+    const locationUrl = sanitizeLocationUrl(body.locationUrl);
+    if (!locationUrl) {
+      return NextResponse.json(
+        {
+          error:
+            'Live GPS location is required to place an order. Please enable location access and try again.',
+        },
+        { status: 400 }
+      );
+    }
+
     const items = rawItems
       .map((item) => ({
         productId: String(item.productId || item._id || ''),
@@ -69,14 +81,18 @@ export async function POST(request) {
     await connectDB();
     const settings = await getStoreSettings();
 
-    const subtotal = items.reduce(
+    const rawSubtotal = items.reduce(
       (sum, item) => sum + item.price * item.quantity,
       0
     );
-    const deliveryCharge = Math.max(0, Number(settings.deliveryCharge) || 0);
-    const packagingCharge = Math.max(0, Number(settings.packagingCharge) || 0);
-    const grandTotal = subtotal + deliveryCharge + packagingCharge;
-    const locationUrl = sanitizeLocationUrl(body.locationUrl);
+
+    // Server-side enforcement: above ₹499 -> Delivery & Packaging are FREE
+    const { subtotal, deliveryCharge, packagingCharge, grandTotal } =
+      calculateOrderCharges(
+        rawSubtotal,
+        settings.deliveryCharge,
+        settings.packagingCharge
+      );
 
     let savedCart = null;
     for (let attempt = 0; attempt < 5; attempt++) {
