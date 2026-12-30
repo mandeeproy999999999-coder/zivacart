@@ -43,7 +43,9 @@ export default function StickyCheckoutBar({ settings }) {
         <button
           type="button"
           onClick={() => setIsCartOpen(true)}
-          style={{ backgroundColor: 'var(--brand-primary, #880E4F)' }}
+          style={{
+            background: 'var(--brand-bg, var(--brand-primary, #880E4F))',
+          }}
           className="min-h-[46px] px-5 sm:px-6 rounded hover:opacity-95 active:opacity-90 text-white text-sm font-bold flex items-center justify-center gap-2 transition-opacity shadow-sm shrink-0"
         >
           <ShoppingCart className="w-4 h-4" />

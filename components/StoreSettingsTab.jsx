@@ -11,12 +11,19 @@ import {
   Palette,
   IndianRupee,
   LayoutTemplate,
+  Percent,
 } from 'lucide-react';
-import { THEME_COLOR_PRESETS } from '@/lib/constants';
+import {
+  THEME_COLOR_PRESETS,
+  THEME_GRADIENT_PRESETS,
+  getBrandBackground,
+} from '@/lib/constants';
 
 export default function StoreSettingsTab({
   settings,
+  categories = [],
   onSettingsSaved,
+  onCategoryUpdated,
   onNotify,
 }) {
   const logoInputRef = useRef(null);
@@ -32,7 +39,10 @@ export default function StoreSettingsTab({
     bannerPublicId: settings?.bannerPublicId || '',
     showBanner: settings?.showBanner !== false,
     announcementText: settings?.announcementText || '',
+    themeType: settings?.themeType === 'gradient' ? 'gradient' : 'solid',
     primaryColor: settings?.primaryColor || '#880E4F',
+    secondaryColor: settings?.secondaryColor || '#E91E63',
+    gradientAngle: Number(settings?.gradientAngle ?? 135),
     whatsappNumber: settings?.whatsappNumber || '',
     whatsappGreeting:
       settings?.whatsappGreeting ||
@@ -45,9 +55,21 @@ export default function StoreSettingsTab({
     copyrightText: settings?.copyrightText || '© ZIVACART. All rights reserved.',
   });
 
+  // Category-wise discount state: { [catId]: "10" }
+  const [discountInputs, setDiscountInputs] = useState({});
+  const [savingCatId, setSavingCatId] = useState('');
+
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const [uploadingBanner, setUploadingBanner] = useState(false);
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    const next = {};
+    for (const cat of categories) {
+      next[cat._id] = String(cat.discountPercent || 0);
+    }
+    setDiscountInputs(next);
+  }, [categories]);
 
   useEffect(() => {
     if (!settings) return;
@@ -61,7 +83,10 @@ export default function StoreSettingsTab({
       bannerPublicId: settings.bannerPublicId || '',
       showBanner: settings.showBanner !== false,
       announcementText: settings.announcementText || '',
+      themeType: settings.themeType === 'gradient' ? 'gradient' : 'solid',
       primaryColor: settings.primaryColor || '#880E4F',
+      secondaryColor: settings.secondaryColor || '#E91E63',
+      gradientAngle: Number(settings.gradientAngle ?? 135),
       whatsappNumber: settings.whatsappNumber || '',
       whatsappGreeting:
         settings.whatsappGreeting ||
@@ -126,7 +151,6 @@ export default function StoreSettingsTab({
 
     setUploadingBanner(true);
     try {
-      // Sharp banner compressed under 300KB for fast storefront & WhatsApp previews
       const compressed = await imageCompression(rawFile, {
         maxWidthOrHeight: 1400,
         maxSizeMB: 0.22,
@@ -157,12 +181,49 @@ export default function StoreSettingsTab({
         bannerUrl: data.imageUrl,
         bannerPublicId: data.imagePublicId || '',
       }));
-      onNotify?.('Banner uploaded — tap "Save All Changes" to apply.', 'success');
+      onNotify?.(
+        'Banner uploaded — tap "Save All Changes" to apply.',
+        'success'
+      );
     } catch (err) {
       onNotify?.(err.message || 'Could not upload banner.', 'error');
     } finally {
       setUploadingBanner(false);
       if (bannerInputRef.current) bannerInputRef.current.value = '';
+    }
+  }
+
+  async function handleSaveCategoryDiscount(cat) {
+    if (savingCatId) return;
+    const rawVal = Number(discountInputs[cat._id] ?? 0);
+    if (!Number.isFinite(rawVal) || rawVal < 0 || rawVal > 90) {
+      onNotify?.('Discount must be between 0% and 90%.', 'error');
+      return;
+    }
+
+    setSavingCatId(cat._id);
+    try {
+      const res = await fetch(`/api/categories/${cat._id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ discountPercent: Math.round(rawVal) }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Could not save discount.');
+      }
+
+      onCategoryUpdated?.(data.category);
+      onNotify?.(
+        data.category.discountPercent > 0
+          ? `${cat.name}: ${data.category.discountPercent}% discount live!`
+          : `${cat.name} discount removed.`,
+        'success'
+      );
+    } catch (err) {
+      onNotify?.(err.message || 'Failed to update discount.', 'error');
+    } finally {
+      setSavingCatId('');
     }
   }
 
@@ -182,6 +243,7 @@ export default function StoreSettingsTab({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ...form,
+          gradientAngle: Number(form.gradientAngle) || 135,
           deliveryCharge: Math.max(0, Number(form.deliveryCharge) || 0),
           packagingCharge: Math.max(0, Number(form.packagingCharge) || 0),
         }),
@@ -201,9 +263,11 @@ export default function StoreSettingsTab({
     }
   }
 
+  const livePreviewBg = getBrandBackground(form);
+
   return (
     <form onSubmit={handleSaveAll} className="space-y-4">
-      {/* Section 1: Brand & Visuals */}
+      {/* Section 1: Brand & Theme (Solid + Gradient) */}
       <section className="bg-white border border-[#E0E0E0] rounded-lg p-4 space-y-4">
         <div className="flex items-center gap-2 pb-2 border-b border-[#F1F3F6]">
           <Palette
@@ -211,7 +275,7 @@ export default function StoreSettingsTab({
             style={{ color: 'var(--brand-primary, #880E4F)' }}
           />
           <h2 className="text-sm font-bold text-[#212121]">
-            1. Brand &amp; Visuals
+            1. Brand, Theme Color &amp; Gradients
           </h2>
         </div>
 
@@ -264,44 +328,183 @@ export default function StoreSettingsTab({
           </p>
         </div>
 
-        {/* Primary Theme Color */}
-        <div>
-          <label className="block text-xs font-bold text-[#212121] mb-2">
-            Primary Theme Color
-          </label>
-          <div className="flex flex-wrap items-center gap-2">
-            {THEME_COLOR_PRESETS.map((preset) => {
-              const active =
-                form.primaryColor.toLowerCase() === preset.hex.toLowerCase();
-              return (
-                <button
-                  key={preset.hex}
-                  type="button"
-                  title={preset.name}
-                  onClick={() =>
-                    setForm((f) => ({ ...f, primaryColor: preset.hex }))
-                  }
-                  style={{ backgroundColor: preset.hex }}
-                  className={`w-9 h-9 rounded-full border-2 transition-transform ${
-                    active
-                      ? 'border-[#212121] scale-110 ring-2 ring-offset-1 ring-gray-300'
-                      : 'border-white shadow-sm'
-                  }`}
-                />
-              );
-            })}
-            <label className="inline-flex items-center gap-1.5 px-2.5 h-9 rounded border border-[#E0E0E0] bg-[#F1F3F6] text-xs font-mono cursor-pointer">
-              <input
-                type="color"
-                value={form.primaryColor}
-                onChange={(e) =>
-                  setForm((f) => ({ ...f, primaryColor: e.target.value }))
-                }
-                className="w-5 h-5 border-0 bg-transparent cursor-pointer"
-              />
-              {form.primaryColor.toUpperCase()}
+        {/* Theme Mode Switch: Solid vs Gradient */}
+        <div className="pt-2 border-t border-[#F1F3F6] space-y-3">
+          <div className="flex items-center justify-between">
+            <label className="text-xs font-bold text-[#212121]">
+              Store Theme Style
             </label>
+            <div className="inline-flex rounded-md border border-[#E0E0E0] bg-[#F1F3F6] p-0.5">
+              <button
+                type="button"
+                onClick={() => setForm((f) => ({ ...f, themeType: 'solid' }))}
+                className={`px-3 py-1 rounded text-xs font-bold transition-colors ${
+                  form.themeType === 'solid'
+                    ? 'bg-white text-[#212121] shadow-sm'
+                    : 'text-gray-600'
+                }`}
+              >
+                Solid
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setForm((f) => ({ ...f, themeType: 'gradient' }))
+                }
+                className={`px-3 py-1 rounded text-xs font-bold transition-colors ${
+                  form.themeType === 'gradient'
+                    ? 'bg-white text-[#212121] shadow-sm'
+                    : 'text-gray-600'
+                }`}
+              >
+                Gradient
+              </button>
+            </div>
           </div>
+
+          {/* Live Theme Preview Bar */}
+          <div
+            className="w-full h-11 rounded-md px-3 flex items-center justify-between text-white text-xs font-bold shadow-sm"
+            style={{ background: livePreviewBg }}
+          >
+            <span>{form.storeName || 'ZIVACART'}</span>
+            <span className="text-[10px] bg-white/20 px-2 py-0.5 rounded-full">
+              {form.themeType === 'gradient'
+                ? `Gradient · ${form.gradientAngle}°`
+                : 'Solid Theme'}
+            </span>
+          </div>
+
+          {form.themeType === 'solid' ? (
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {THEME_COLOR_PRESETS.map((preset) => {
+                  const active =
+                    form.primaryColor.toLowerCase() ===
+                    preset.hex.toLowerCase();
+                  return (
+                    <button
+                      key={preset.hex}
+                      type="button"
+                      title={preset.name}
+                      onClick={() =>
+                        setForm((f) => ({ ...f, primaryColor: preset.hex }))
+                      }
+                      style={{ backgroundColor: preset.hex }}
+                      className={`w-8 h-8 rounded-full border-2 transition-transform ${
+                        active
+                          ? 'border-[#212121] scale-110 ring-2 ring-offset-1 ring-gray-300'
+                          : 'border-white shadow-sm'
+                      }`}
+                    />
+                  );
+                })}
+                <label className="inline-flex items-center gap-1.5 px-2.5 h-8 rounded border border-[#E0E0E0] bg-[#F1F3F6] text-xs font-mono cursor-pointer">
+                  <input
+                    type="color"
+                    value={form.primaryColor}
+                    onChange={(e) =>
+                      setForm((f) => ({ ...f, primaryColor: e.target.value }))
+                    }
+                    className="w-4 h-4 border-0 bg-transparent cursor-pointer"
+                  />
+                  {form.primaryColor.toUpperCase()}
+                </label>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {/* Curated Gradient Swatches */}
+              <div className="grid grid-cols-4 gap-2">
+                {THEME_GRADIENT_PRESETS.map((preset) => {
+                  const bg = `linear-gradient(${preset.angle}deg, ${preset.primary}, ${preset.secondary})`;
+                  const active =
+                    form.primaryColor.toLowerCase() ===
+                      preset.primary.toLowerCase() &&
+                    form.secondaryColor.toLowerCase() ===
+                      preset.secondary.toLowerCase();
+                  return (
+                    <button
+                      key={preset.name}
+                      type="button"
+                      onClick={() =>
+                        setForm((f) => ({
+                          ...f,
+                          themeType: 'gradient',
+                          primaryColor: preset.primary,
+                          secondaryColor: preset.secondary,
+                          gradientAngle: preset.angle,
+                        }))
+                      }
+                      style={{ background: bg }}
+                      className={`h-10 rounded-md text-[10px] font-bold text-white px-1 leading-tight flex items-center justify-center text-center border-2 transition-transform ${
+                        active
+                          ? 'border-[#212121] scale-[1.03] shadow'
+                          : 'border-white shadow-sm'
+                      }`}
+                    >
+                      {preset.name}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Custom Gradient Color Pickers + Angle */}
+              <div className="grid grid-cols-2 gap-2.5">
+                <label className="flex items-center justify-between px-2.5 h-10 rounded border border-[#E0E0E0] bg-[#F1F3F6] text-xs cursor-pointer">
+                  <span className="font-semibold text-gray-700">Start</span>
+                  <span className="flex items-center gap-1.5 font-mono">
+                    <input
+                      type="color"
+                      value={form.primaryColor}
+                      onChange={(e) =>
+                        setForm((f) => ({ ...f, primaryColor: e.target.value }))
+                      }
+                      className="w-5 h-5 border-0 bg-transparent cursor-pointer"
+                    />
+                    {form.primaryColor.toUpperCase()}
+                  </span>
+                </label>
+                <label className="flex items-center justify-between px-2.5 h-10 rounded border border-[#E0E0E0] bg-[#F1F3F6] text-xs cursor-pointer">
+                  <span className="font-semibold text-gray-700">End</span>
+                  <span className="flex items-center gap-1.5 font-mono">
+                    <input
+                      type="color"
+                      value={form.secondaryColor}
+                      onChange={(e) =>
+                        setForm((f) => ({
+                          ...f,
+                          secondaryColor: e.target.value,
+                        }))
+                      }
+                      className="w-5 h-5 border-0 bg-transparent cursor-pointer"
+                    />
+                    {form.secondaryColor.toUpperCase()}
+                  </span>
+                </label>
+              </div>
+
+              <div className="flex items-center gap-3">
+                <span className="text-xs font-semibold text-gray-600 shrink-0">
+                  Angle: {form.gradientAngle}°
+                </span>
+                <input
+                  type="range"
+                  min="0"
+                  max="360"
+                  step="15"
+                  value={form.gradientAngle}
+                  onChange={(e) =>
+                    setForm((f) => ({
+                      ...f,
+                      gradientAngle: Number(e.target.value),
+                    }))
+                  }
+                  className="flex-1 accent-[#880E4F]"
+                />
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Logo Upload */}
@@ -435,7 +638,93 @@ export default function StoreSettingsTab({
         </div>
       </section>
 
-      {/* Section 2: Charges & WhatsApp */}
+      {/* Section 2: Category-Wise Discounts (% off Listing Price) */}
+      <section className="bg-white border border-[#E0E0E0] rounded-lg p-4 space-y-3">
+        <div className="flex items-center gap-2 pb-2 border-b border-[#F1F3F6]">
+          <Percent
+            className="w-4 h-4"
+            style={{ color: 'var(--brand-primary, #880E4F)' }}
+          />
+          <h2 className="text-sm font-bold text-[#212121]">
+            2. Category-Wise Discounts
+          </h2>
+        </div>
+
+        <p className="text-[11px] text-gray-600 leading-relaxed">
+          Set a percentage discount on any category. Applied directly on each
+          product&apos;s <strong>Listing Price</strong> (not MRP). Set to{' '}
+          <strong>0</strong> to remove.
+        </p>
+
+        <div className="space-y-2">
+          {categories.map((cat) => {
+            const val = discountInputs[cat._id] ?? '0';
+            const isSavingThis = savingCatId === cat._id;
+            const changed = Number(val) !== Number(cat.discountPercent || 0);
+
+            return (
+              <div
+                key={cat._id}
+                className="flex items-center justify-between gap-2 p-2 rounded border border-[#E0E0E0] bg-[#FAFAFA]"
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-bold text-[#212121] truncate">
+                    {cat.name}
+                  </p>
+                  {Number(cat.discountPercent) > 0 && (
+                    <span className="text-[10px] font-semibold text-[#388E3C]">
+                      Active: {cat.discountPercent}% off listing price
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="relative">
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min="0"
+                      max="90"
+                      step="1"
+                      value={val}
+                      onChange={(e) =>
+                        setDiscountInputs((prev) => ({
+                          ...prev,
+                          [cat._id]: e.target.value,
+                        }))
+                      }
+                      aria-label={`${cat.name} discount percent`}
+                      className="w-16 min-h-[38px] pl-2.5 pr-6 rounded border border-[#E0E0E0] bg-white text-xs font-bold text-[#212121] focus:outline-none focus:border-[#880E4F]"
+                    />
+                    <span className="absolute right-2 top-1/2 -translate-y-1/2 text-xs text-gray-500 font-bold">
+                      %
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={isSavingThis || !changed}
+                    onClick={() => handleSaveCategoryDiscount(cat)}
+                    style={{
+                      background:
+                        'var(--brand-bg, var(--brand-primary, #880E4F))',
+                    }}
+                    className="min-h-[38px] px-3 rounded text-white text-xs font-bold disabled:opacity-40 flex items-center justify-center"
+                  >
+                    {isSavingThis ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      'Apply'
+                    )}
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Section 3: Charges & WhatsApp */}
       <section className="bg-white border border-[#E0E0E0] rounded-lg p-4 space-y-4">
         <div className="flex items-center gap-2 pb-2 border-b border-[#F1F3F6]">
           <IndianRupee
@@ -443,7 +732,7 @@ export default function StoreSettingsTab({
             style={{ color: 'var(--brand-primary, #880E4F)' }}
           />
           <h2 className="text-sm font-bold text-[#212121]">
-            2. Charges &amp; WhatsApp
+            3. Charges &amp; WhatsApp
           </h2>
         </div>
 
@@ -481,6 +770,9 @@ export default function StoreSettingsTab({
             />
           </div>
         </div>
+        <p className="text-[11px] text-[#388E3C] font-medium -mt-2">
+          Orders above ₹499 automatically receive FREE delivery &amp; packaging.
+        </p>
 
         <div>
           <label className="block text-xs font-bold text-[#212121] mb-1">
@@ -515,7 +807,7 @@ export default function StoreSettingsTab({
         </div>
       </section>
 
-      {/* Section 3: Storefront & Footer Content */}
+      {/* Section 4: Storefront & Footer Content */}
       <section className="bg-white border border-[#E0E0E0] rounded-lg p-4 space-y-4">
         <div className="flex items-center gap-2 pb-2 border-b border-[#F1F3F6]">
           <LayoutTemplate
@@ -523,13 +815,13 @@ export default function StoreSettingsTab({
             style={{ color: 'var(--brand-primary, #880E4F)' }}
           />
           <h2 className="text-sm font-bold text-[#212121]">
-            3. Storefront &amp; Footer Content
+            4. Storefront &amp; Footer Content
           </h2>
         </div>
 
         <div>
           <label className="block text-xs font-bold text-[#212121] mb-1">
-            Top Announcement Bar Text{' '}
+            Promo Announcement Banner Text{' '}
             <span className="font-normal text-gray-500">(Optional)</span>
           </label>
           <input
@@ -539,9 +831,12 @@ export default function StoreSettingsTab({
             onChange={(e) =>
               setForm((f) => ({ ...f, announcementText: e.target.value }))
             }
-            placeholder="e.g., Same-day local delivery available!"
+            placeholder="e.g., Free Delivery above ₹499 · Same-day local delivery!"
             className="w-full min-h-[44px] px-3 rounded border border-[#E0E0E0] text-sm focus:outline-none focus:border-[#880E4F]"
           />
+          <p className="text-[11px] text-gray-500 mt-1">
+            Displays prominently right below your store banner
+          </p>
         </div>
 
         <div>

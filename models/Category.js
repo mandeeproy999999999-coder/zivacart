@@ -19,6 +19,12 @@ const CategorySchema = new mongoose.Schema({
     trim: true,
     maxlength: [50, 'Category name cannot exceed 50 characters'],
   },
+  discountPercent: {
+    type: Number,
+    default: 0,
+    min: 0,
+    max: 90,
+  },
   createdAt: {
     type: Date,
     default: Date.now,
@@ -38,12 +44,12 @@ export async function getOrSeedCategories() {
     const baseTime = Date.now();
     const seedDocs = DEFAULT_CATEGORIES.map((name, index) => ({
       name,
+      discountPercent: 0,
       createdAt: new Date(baseTime + index),
     }));
     try {
       await Category.insertMany(seedDocs, { ordered: false });
     } catch (err) {
-      // Ignore duplicate key errors if concurrent requests seeded simultaneously
       if (err?.code !== 11000 && !err?.writeErrors) {
         throw err;
       }
@@ -54,6 +60,10 @@ export async function getOrSeedCategories() {
   return docs.map((doc) => ({
     _id: doc._id.toString(),
     name: doc.name,
+    discountPercent: Math.max(
+      0,
+      Math.min(90, Math.round(Number(doc.discountPercent) || 0))
+    ),
     createdAt: doc.createdAt ? new Date(doc.createdAt).toISOString() : null,
   }));
 }

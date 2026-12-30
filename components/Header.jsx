@@ -13,7 +13,9 @@ export default function Header({ settings, searchQuery, onSearchChange }) {
   return (
     <header
       className="sticky top-0 z-30 text-white shadow-sm"
-      style={{ backgroundColor: 'var(--brand-primary, #880E4F)' }}
+      style={{
+        background: 'var(--brand-bg, var(--brand-primary, #880E4F))',
+      }}
     >
       <div className="max-w-7xl mx-auto px-3 sm:px-4">
         {/* Top Row: Brand + Desktop Inline Search + Cart Badge */}

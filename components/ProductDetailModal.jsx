@@ -9,17 +9,30 @@ import {
   ShoppingBag,
   ChevronLeft,
   ChevronRight,
+  Heart,
+  Share2,
+  Tag,
 } from 'lucide-react';
 import { useCart, makeCartKey } from '@/context/CartContext';
-import { formatINR, getDiscountPercent } from '@/lib/constants';
+import { formatINR, getEffectiveProductPricing } from '@/lib/constants';
 
-export default function ProductDetailModal({ product, settings, onClose }) {
+export default function ProductDetailModal({
+  product,
+  allProducts = [],
+  categoryDiscountMap = {},
+  settings,
+  onSelectProduct,
+  onNotify,
+  onClose,
+}) {
   const {
     getItemQuantity,
     addItem,
     incrementItem,
     decrementItem,
     setIsCartOpen,
+    isWishlisted,
+    toggleWishlist,
   } = useCart();
 
   const sliderRef = useRef(null);
@@ -50,6 +63,27 @@ export default function ProductDetailModal({ product, settings, onClose }) {
 
   const [selectedSize, setSelectedSize] = useState(defaultSize);
 
+  const pricing = useMemo(
+    () =>
+      product
+        ? getEffectiveProductPricing(product, categoryDiscountMap)
+        : null,
+    [product, categoryDiscountMap]
+  );
+
+  // Related products in the same category ("You May Also Like")
+  const relatedProducts = useMemo(() => {
+    if (!product || !Array.isArray(allProducts)) return [];
+    return allProducts
+      .filter(
+        (p) =>
+          p._id !== product._id &&
+          p.category === product.category &&
+          p.inStock !== false
+      )
+      .slice(0, 6);
+  }, [product, allProducts]);
+
   useEffect(() => {
     setSelectedSize(defaultSize);
     setActiveSlide(0);
@@ -71,7 +105,7 @@ export default function ProductDetailModal({ product, settings, onClose }) {
     };
   }, [product, onClose]);
 
-  if (!product) return null;
+  if (!product || !pricing) return null;
 
   function scrollToSlide(index) {
     const clamped = Math.max(0, Math.min(productImages.length - 1, index));
@@ -94,6 +128,25 @@ export default function ProductDetailModal({ product, settings, onClose }) {
     }
   }
 
+  async function handleShareProduct() {
+    const shareUrl = window.location.origin;
+    const text = `Check out ${product.title} at ${formatINR(pricing.finalPrice)} on ${settings?.storeName || 'ZIVACART'}! ${shareUrl}`;
+    try {
+      if (navigator.share) {
+        await navigator.share({
+          title: product.title,
+          text,
+          url: shareUrl,
+        });
+      } else if (navigator.clipboard) {
+        await navigator.clipboard.writeText(text);
+        onNotify?.('Product link copied to clipboard!', 'success');
+      }
+    } catch {
+      // User dismissed share sheet
+    }
+  }
+
   const activeVariant =
     variants.find((v) => v.size === selectedSize) ||
     variants[0] || { size: 'Standard', stock: 0 };
@@ -109,8 +162,8 @@ export default function ProductDetailModal({ product, settings, onClose }) {
   const cartKey = makeCartKey(product._id, activeVariant.size);
   const quantity = getItemQuantity(product._id, activeVariant.size);
   const atStockLimit = quantity >= activeStock;
-  const discount = getDiscountPercent(product.price, product.mrp);
   const storeName = settings?.storeName || 'ZIVACART';
+  const saved = isWishlisted(product._id);
 
   return (
     <div
@@ -122,9 +175,9 @@ export default function ProductDetailModal({ product, settings, onClose }) {
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full md:max-w-lg bg-white rounded-t-2xl md:rounded-lg max-h-[90vh] flex flex-col overflow-hidden shadow-xl"
+        className="w-full md:max-w-lg bg-white rounded-t-2xl md:rounded-lg max-h-[92vh] flex flex-col overflow-hidden shadow-xl"
       >
-        {/* Top Sheet Handle & Close Header */}
+        {/* Top Sheet Handle & Actions Header */}
         <div className="flex items-center justify-between px-4 py-3 border-b border-[#E0E0E0] shrink-0">
           <span
             className="text-xs font-semibold uppercase tracking-wider"
@@ -132,14 +185,36 @@ export default function ProductDetailModal({ product, settings, onClose }) {
           >
             {product.category}
           </span>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close product details"
-            className="w-9 h-9 rounded-full flex items-center justify-center text-gray-600 hover:bg-gray-100"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => toggleWishlist(product._id)}
+              aria-label={saved ? 'Remove from saved' : 'Save product'}
+              className="w-9 h-9 rounded-full flex items-center justify-center text-gray-600 hover:bg-gray-100"
+            >
+              <Heart
+                className={`w-4 h-4 ${
+                  saved ? 'fill-[#E91E63] text-[#E91E63]' : 'text-gray-600'
+                }`}
+              />
+            </button>
+            <button
+              type="button"
+              onClick={handleShareProduct}
+              aria-label="Share product"
+              className="w-9 h-9 rounded-full flex items-center justify-center text-gray-600 hover:bg-gray-100"
+            >
+              <Share2 className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close product details"
+              className="w-9 h-9 rounded-full flex items-center justify-center text-gray-600 hover:bg-gray-100"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {/* Scrollable Content */}
@@ -201,7 +276,6 @@ export default function ProductDetailModal({ product, settings, onClose }) {
                   </button>
                 )}
 
-                {/* Dot Indicators */}
                 <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 flex items-center gap-1.5 bg-black/40 px-2 py-1 rounded-full">
                   {productImages.map((_, idx) => (
                     <button
@@ -221,7 +295,7 @@ export default function ProductDetailModal({ product, settings, onClose }) {
             )}
           </div>
 
-          {/* Clickable Thumbnail Strip when multiple photos */}
+          {/* Clickable Thumbnail Strip */}
           {productImages.length > 1 && (
             <div className="flex items-center gap-2 px-4 py-2 bg-white border-b border-[#F1F3F6] overflow-x-auto no-scrollbar">
               {productImages.map((imgUrl, idx) => (
@@ -257,25 +331,36 @@ export default function ProductDetailModal({ product, settings, onClose }) {
               {product.title}
             </h2>
 
-            <div className="flex items-baseline flex-wrap gap-2">
-              <span className="text-2xl font-bold text-[#212121]">
-                {formatINR(product.price)}
-              </span>
-              {product.mrp && product.mrp > product.price && (
-                <>
-                  <span className="text-sm text-gray-500 line-through">
-                    {formatINR(product.mrp)}
-                  </span>
-                  {discount > 0 && (
-                    <span className="text-sm font-bold text-[#388E3C]">
-                      {discount}% off
-                    </span>
+            <div className="space-y-1">
+              <div className="flex items-baseline flex-wrap gap-2">
+                <span className="text-2xl font-bold text-[#212121]">
+                  {formatINR(pricing.finalPrice)}
+                </span>
+                {pricing.strikePrice &&
+                  pricing.strikePrice > pricing.finalPrice && (
+                    <>
+                      <span className="text-sm text-gray-500 line-through">
+                        {formatINR(pricing.strikePrice)}
+                      </span>
+                      {pricing.displayDiscountPercent > 0 && (
+                        <span className="text-sm font-bold text-[#388E3C]">
+                          {pricing.displayDiscountPercent}% off
+                        </span>
+                      )}
+                    </>
                   )}
-                </>
+              </div>
+
+              {pricing.hasCategoryDiscount && (
+                <p className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#388E3C] bg-green-50 border border-green-200 px-2 py-0.5 rounded">
+                  <Tag className="w-3 h-3" />
+                  Special {pricing.categoryDiscountPercent}% {product.category}{' '}
+                  discount applied
+                </p>
               )}
             </div>
 
-            {/* Size Variant Selector */}
+            {/* Size Variant Selector (shown inside product only) */}
             {showSizePills && (
               <div className="pt-2 border-t border-[#E0E0E0]">
                 <div className="flex items-center justify-between mb-2">
@@ -301,8 +386,8 @@ export default function ProductDetailModal({ product, settings, onClose }) {
                         style={
                           isSelected && !vOut
                             ? {
-                                backgroundColor:
-                                  'var(--brand-primary, #880E4F)',
+                                background:
+                                  'var(--brand-bg, var(--brand-primary, #880E4F))',
                                 borderColor: 'var(--brand-primary, #880E4F)',
                               }
                             : undefined
@@ -344,6 +429,49 @@ export default function ProductDetailModal({ product, settings, onClose }) {
                 100% genuine cosmetic product from {storeName}.
               </p>
             )}
+
+            {/* Related Products Strip ("You May Also Like") */}
+            {relatedProducts.length > 0 && (
+              <div className="pt-3 border-t border-[#E0E0E0]">
+                <h3 className="text-xs font-bold uppercase tracking-wide text-gray-600 mb-2">
+                  You May Also Like
+                </h3>
+                <div className="flex gap-2.5 overflow-x-auto no-scrollbar pb-1">
+                  {relatedProducts.map((rel) => {
+                    const relPricing = getEffectiveProductPricing(
+                      rel,
+                      categoryDiscountMap
+                    );
+                    return (
+                      <button
+                        key={rel._id}
+                        type="button"
+                        onClick={() => onSelectProduct?.(rel)}
+                        className="w-28 shrink-0 text-left bg-[#FAFAFA] border border-[#E0E0E0] rounded overflow-hidden hover:border-gray-400 transition-colors"
+                      >
+                        <div className="relative w-full aspect-square bg-white">
+                          <Image
+                            src={rel.imageUrl}
+                            alt={rel.title}
+                            fill
+                            sizes="112px"
+                            className="object-cover"
+                          />
+                        </div>
+                        <div className="p-1.5">
+                          <p className="text-[11px] font-medium text-[#212121] line-clamp-1">
+                            {rel.title}
+                          </p>
+                          <p className="text-xs font-bold text-[#212121] mt-0.5">
+                            {formatINR(relPricing.finalPrice)}
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
         </div>
 
@@ -360,10 +488,18 @@ export default function ProductDetailModal({ product, settings, onClose }) {
           ) : quantity === 0 ? (
             <button
               type="button"
-              onClick={() => addItem(product, activeVariant.size, activeStock)}
+              onClick={() =>
+                addItem(
+                  product,
+                  activeVariant.size,
+                  activeStock,
+                  pricing.finalPrice,
+                  pricing.strikePrice
+                )
+              }
               className="w-full min-h-[48px] rounded bg-[#FB641B] hover:bg-[#E55A14] text-white text-sm font-bold tracking-wide transition-colors"
             >
-              + ADD TO CART · {formatINR(product.price)}
+              + ADD TO CART · {formatINR(pricing.finalPrice)}
             </button>
           ) : (
             <div className="flex items-center gap-2.5">
@@ -404,7 +540,9 @@ export default function ProductDetailModal({ product, settings, onClose }) {
                   onClose();
                   setIsCartOpen(true);
                 }}
-                style={{ backgroundColor: 'var(--brand-primary, #880E4F)' }}
+                style={{
+                  background: 'var(--brand-bg, var(--brand-primary, #880E4F))',
+                }}
                 className="flex-1 min-h-[48px] rounded hover:opacity-95 text-white text-sm font-bold flex items-center justify-center gap-2"
               >
                 <ShoppingBag className="w-4 h-4" />

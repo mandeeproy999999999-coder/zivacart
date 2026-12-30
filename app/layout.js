@@ -6,6 +6,7 @@ import {
   getSiteUrl,
   getOgBannerUrl,
 } from '@/lib/getStoreSettings';
+import { getBrandBackground } from '@/lib/constants';
 
 export const dynamic = 'force-dynamic';
 
@@ -76,12 +77,17 @@ export async function generateViewport() {
 
 export default async function RootLayout({ children }) {
   const settings = await getStoreSettings();
+  const brandBg = getBrandBackground(settings);
 
   return (
     <html
       lang="en"
       className={inter.variable}
-      style={{ '--brand-primary': settings.primaryColor || '#880E4F' }}
+      style={{
+        '--brand-primary': settings.primaryColor || '#880E4F',
+        '--brand-secondary': settings.secondaryColor || '#E91E63',
+        '--brand-bg': brandBg,
+      }}
     >
       <body className="font-sans bg-[#F1F3F6] text-[#212121] antialiased min-h-screen">
         <CartProvider>{children}</CartProvider>

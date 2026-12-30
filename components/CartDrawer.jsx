@@ -21,7 +21,10 @@ import {
   calculateOrderCharges,
   FREE_FEES_ABOVE,
 } from '@/lib/constants';
-import { getMandatoryCustomerLocationUrl } from '@/lib/geolocation';
+import {
+  getMandatoryCustomerLocationUrl,
+  getLastCheckedLocationUrl,
+} from '@/lib/geolocation';
 
 export default function CartDrawer({ settings, onNotify }) {
   const {
@@ -39,6 +42,7 @@ export default function CartDrawer({ settings, onNotify }) {
 
   const [checkoutStep, setCheckoutStep] = useState(''); // '' | 'location' | 'saving'
   const [locationError, setLocationError] = useState('');
+  const [hasPrefetchedGps, setHasPrefetchedGps] = useState(false);
 
   const checkingOut = Boolean(checkoutStep);
 
@@ -59,6 +63,7 @@ export default function CartDrawer({ settings, onNotify }) {
       setLocationError('');
       return;
     }
+    setHasPrefetchedGps(Boolean(getLastCheckedLocationUrl()));
     const handleKey = (e) => {
       if (e.key === 'Escape' && !checkingOut) setIsCartOpen(false);
     };
@@ -77,11 +82,15 @@ export default function CartDrawer({ settings, onNotify }) {
     setLocationError('');
 
     try {
-      // STEP 1: Mandatory fresh live GPS location capture BEFORE creating order or opening WhatsApp
-      setCheckoutStep('location');
+      // STEP 1: Use last background-checked live GPS instantly, or request now if not yet captured
+      if (!getLastCheckedLocationUrl()) {
+        setCheckoutStep('location');
+      } else {
+        setCheckoutStep('saving');
+      }
       const locationUrl = await getMandatoryCustomerLocationUrl();
 
-      // STEP 2: Save 10-hour cart snapshot in MongoDB with verified locationUrl & fees
+      // STEP 2: Save 10-hour cart snapshot in MongoDB (server verifies category discounts + free fees > 499)
       setCheckoutStep('saving');
       const res = await fetch('/api/cart', {
         method: 'POST',
@@ -109,9 +118,9 @@ export default function CartDrawer({ settings, onNotify }) {
         process.env.NEXT_PUBLIC_SITE_URL?.replace(/^https?:\/\//, '') ||
         'localhost:3000';
 
-      // STEP 3: Build WhatsApp URL containing both Order Link and Live Location URL
+      // STEP 3: Build forced direct WhatsApp app URL (whatsapp://send on mobile, wa.me on desktop)
       const waUrl = buildWhatsAppOrderUrl({
-        items,
+        items: Array.isArray(data.items) && data.items.length > 0 ? data.items : items,
         subtotal: data.subtotal ?? totalAmount,
         deliveryCharge: data.deliveryCharge ?? deliveryCharge,
         packagingCharge: data.packagingCharge ?? packagingCharge,
@@ -123,12 +132,12 @@ export default function CartDrawer({ settings, onNotify }) {
         whatsappGreeting: settings?.whatsappGreeting || '',
       });
 
-      // STEP 4: Clear cart (React state + localStorage) & close drawer before redirect
+      // STEP 4: Clear cart (React state + localStorage) & close drawer before opening WhatsApp
       clearCart();
       setIsCartOpen(false);
       setCheckoutStep('');
 
-      // STEP 5: Redirect directly to WhatsApp
+      // STEP 5: Force-open WhatsApp directly
       window.location.href = waUrl;
     } catch (error) {
       const msg =
@@ -201,7 +210,9 @@ export default function CartDrawer({ settings, onNotify }) {
             <button
               type="button"
               onClick={() => setIsCartOpen(false)}
-              style={{ backgroundColor: 'var(--brand-primary, #880E4F)' }}
+              style={{
+                background: 'var(--brand-bg, var(--brand-primary, #880E4F))',
+              }}
               className="mt-5 min-h-[44px] px-6 rounded text-white text-sm font-semibold"
             >
               Browse Products
@@ -258,9 +269,12 @@ export default function CartDrawer({ settings, onNotify }) {
                           <h3 className="text-sm font-medium text-[#212121] line-clamp-2 leading-snug">
                             {item.title}
                           </h3>
-                          <span className="inline-block mt-1 px-1.5 py-0.5 rounded bg-[#F1F3F6] text-[11px] font-semibold text-gray-700">
-                            Size: {item.size || 'Standard'}
-                          </span>
+                          {item.size &&
+                            item.size.toLowerCase() !== 'standard' && (
+                              <span className="inline-block mt-1 px-1.5 py-0.5 rounded bg-[#F1F3F6] text-[11px] font-semibold text-gray-700">
+                                Size: {item.size}
+                              </span>
+                            )}
                         </div>
                         <button
                           type="button"
@@ -286,7 +300,9 @@ export default function CartDrawer({ settings, onNotify }) {
 
                         <div
                           className="flex items-center border rounded overflow-hidden min-h-[36px]"
-                          style={{ borderColor: 'var(--brand-primary, #880E4F)' }}
+                          style={{
+                            borderColor: 'var(--brand-primary, #880E4F)',
+                          }}
                         >
                           <button
                             type="button"
@@ -333,7 +349,7 @@ export default function CartDrawer({ settings, onNotify }) {
 
               {totalSavings > 0 && (
                 <div className="bg-green-50 border border-green-200 text-[#388E3C] text-xs font-semibold px-3 py-1.5 rounded">
-                  You save {formatINR(totalSavings)} on product MRP!
+                  You save {formatINR(totalSavings)} on this order!
                 </div>
               )}
 
@@ -391,7 +407,7 @@ export default function CartDrawer({ settings, onNotify }) {
                 ) : checkoutStep === 'saving' ? (
                   <>
                     <Loader2 className="w-5 h-5 animate-spin" />
-                    Saving order &amp; opening WhatsApp...
+                    Opening WhatsApp...
                   </>
                 ) : (
                   <>
@@ -402,8 +418,14 @@ export default function CartDrawer({ settings, onNotify }) {
               </button>
 
               <p className="text-[11px] text-gray-500 flex items-center justify-center gap-1 text-center">
-                <MapPin className="w-3 h-3 shrink-0 text-[#880E4F]" />
-                Live GPS location permission is required every time to send your order
+                <MapPin
+                  className={`w-3 h-3 shrink-0 ${
+                    hasPrefetchedGps ? 'text-[#388E3C]' : 'text-[#880E4F]'
+                  }`}
+                />
+                {hasPrefetchedGps
+                  ? 'Live GPS location ready — instant WhatsApp checkout'
+                  : 'Live GPS location is required to send your order'}
               </p>
             </div>
           </>

@@ -14,7 +14,10 @@ export const DEFAULT_STORE_SETTINGS = {
   bannerPublicId: '',
   showBanner: true,
   announcementText: '',
+  themeType: 'solid', // 'solid' | 'gradient'
   primaryColor: '#880E4F',
+  secondaryColor: '#E91E63',
+  gradientAngle: 135,
   whatsappNumber: '',
   whatsappGreeting: 'Hello ZIVACART! I would like to place an order:',
   deliveryCharge: 30,
@@ -83,10 +86,26 @@ const StoreSettingsSchema = new mongoose.Schema(
       default: '',
       maxlength: 180,
     },
+    themeType: {
+      type: String,
+      enum: ['solid', 'gradient'],
+      default: 'solid',
+    },
     primaryColor: {
       type: String,
       trim: true,
       default: DEFAULT_STORE_SETTINGS.primaryColor,
+    },
+    secondaryColor: {
+      type: String,
+      trim: true,
+      default: DEFAULT_STORE_SETTINGS.secondaryColor,
+    },
+    gradientAngle: {
+      type: Number,
+      min: 0,
+      max: 360,
+      default: DEFAULT_STORE_SETTINGS.gradientAngle,
     },
     whatsappNumber: {
       type: String,

@@ -1,9 +1,15 @@
 import crypto from 'crypto';
+import mongoose from 'mongoose';
 import { NextResponse } from 'next/server';
 import { connectDB } from '@/lib/mongodb';
 import TempCart from '@/models/TempCart';
+import Product from '@/models/Product';
+import { getOrSeedCategories } from '@/models/Category';
 import { getStoreSettings } from '@/lib/getStoreSettings';
-import { calculateOrderCharges } from '@/lib/constants';
+import {
+  calculateOrderCharges,
+  getEffectiveProductPricing,
+} from '@/lib/constants';
 
 export const dynamic = 'force-dynamic';
 
@@ -53,7 +59,7 @@ export async function POST(request) {
       );
     }
 
-    const items = rawItems
+    const parsedItems = rawItems
       .map((item) => ({
         productId: String(item.productId || item._id || ''),
         title: String(item.title || '').trim(),
@@ -71,7 +77,7 @@ export async function POST(request) {
           item.price >= 0
       );
 
-    if (items.length === 0) {
+    if (parsedItems.length === 0) {
       return NextResponse.json(
         { error: 'No valid cart items provided.' },
         { status: 400 }
@@ -79,7 +85,39 @@ export async function POST(request) {
     }
 
     await connectDB();
-    const settings = await getStoreSettings();
+    const [settings, categories] = await Promise.all([
+      getStoreSettings(),
+      getOrSeedCategories(),
+    ]);
+
+    const categoryDiscountMap = {};
+    for (const cat of categories) {
+      categoryDiscountMap[cat.name] = cat.discountPercent || 0;
+    }
+
+    // Re-verify live listing prices + active category discounts from MongoDB
+    const validObjectIds = parsedItems
+      .map((i) => i.productId)
+      .filter((id) => mongoose.Types.ObjectId.isValid(id));
+
+    const dbProducts =
+      validObjectIds.length > 0
+        ? await Product.find({ _id: { $in: validObjectIds } })
+            .select('_id price mrp category')
+            .lean()
+        : [];
+    const productMap = new Map(
+      dbProducts.map((p) => [p._id.toString(), p])
+    );
+
+    const items = parsedItems.map((item) => {
+      const dbProd = productMap.get(item.productId);
+      if (dbProd) {
+        const pricing = getEffectiveProductPricing(dbProd, categoryDiscountMap);
+        return { ...item, price: pricing.finalPrice };
+      }
+      return item;
+    });
 
     const rawSubtotal = items.reduce(
       (sum, item) => sum + item.price * item.quantity,
@@ -127,6 +165,7 @@ export async function POST(request) {
     return NextResponse.json(
       {
         slug: savedCart.slug,
+        items: savedCart.items,
         subtotal: savedCart.subtotal,
         deliveryCharge: savedCart.deliveryCharge,
         packagingCharge: savedCart.packagingCharge,

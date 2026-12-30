@@ -8,7 +8,10 @@ export const dynamic = 'force-dynamic';
 
 export default async function HomePage() {
   let initialProducts = [];
-  let initialCategories = DEFAULT_CATEGORIES;
+  let initialCategories = DEFAULT_CATEGORIES.map((name) => ({
+    name,
+    discountPercent: 0,
+  }));
   let initialError = '';
   const initialSettings = await getStoreSettings();
 
@@ -20,7 +23,7 @@ export default async function HomePage() {
     ]);
 
     initialProducts = docs.map((doc) => normalizeProduct(doc));
-    initialCategories = categories.map((cat) => cat.name);
+    initialCategories = categories;
   } catch (error) {
     console.error('HomePage load error:', error);
     initialError =

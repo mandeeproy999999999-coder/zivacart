@@ -35,6 +35,10 @@ export async function POST(request) {
 
     const body = await request.json();
     const name = String(body.name || '').trim().replace(/\s+/g, ' ');
+    const discountPercent = Math.max(
+      0,
+      Math.min(90, Math.round(Number(body.discountPercent) || 0))
+    );
 
     if (!name) {
       return NextResponse.json(
@@ -58,11 +62,8 @@ export async function POST(request) {
     }
 
     await connectDB();
-
-    // Ensure defaults exist before inserting a new category into an empty DB
     await getOrSeedCategories();
 
-    // Prevent case-insensitive duplicates
     const existing = await Category.findOne({
       name: { $regex: new RegExp(`^${escapeRegex(name)}$`, 'i') },
     }).lean();
@@ -74,13 +75,14 @@ export async function POST(request) {
       );
     }
 
-    const created = await Category.create({ name });
+    const created = await Category.create({ name, discountPercent });
 
     return NextResponse.json(
       {
         category: {
           _id: created._id.toString(),
           name: created.name,
+          discountPercent: created.discountPercent || 0,
           createdAt: created.createdAt.toISOString(),
         },
       },

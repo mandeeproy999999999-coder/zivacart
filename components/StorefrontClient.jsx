@@ -2,7 +2,16 @@
 
 import { useState, useMemo, useCallback, useEffect } from 'react';
 import Image from 'next/image';
-import { RefreshCw, SearchX, Sparkles, Phone, MapPin } from 'lucide-react';
+import {
+  RefreshCw,
+  SearchX,
+  Sparkles,
+  Phone,
+  MapPin,
+  Megaphone,
+  ArrowUpDown,
+  Heart,
+} from 'lucide-react';
 import Header from '@/components/Header';
 import CategoryStrip from '@/components/CategoryStrip';
 import ProductCard from '@/components/ProductCard';
@@ -12,6 +21,29 @@ import CartDrawer from '@/components/CartDrawer';
 import StickyCheckoutBar from '@/components/StickyCheckoutBar';
 import Toast from '@/components/Toast';
 import { useCart } from '@/context/CartContext';
+import {
+  applyThemeCssVars,
+  getEffectiveProductPricing,
+} from '@/lib/constants';
+import { startBackgroundLocationWatch } from '@/lib/geolocation';
+
+function normalizeCategoryList(raw) {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((item) =>
+      typeof item === 'string'
+        ? { name: item, discountPercent: 0 }
+        : {
+            _id: item?._id || item?.name,
+            name: String(item?.name || '').trim(),
+            discountPercent: Math.max(
+              0,
+              Math.min(90, Math.round(Number(item?.discountPercent) || 0))
+            ),
+          }
+    )
+    .filter((c) => c.name);
+}
 
 export default function StorefrontClient({
   initialProducts = [],
@@ -19,15 +51,19 @@ export default function StorefrontClient({
   initialSettings = {},
   initialError = '',
 }) {
-  const { totalCount } = useCart();
+  const { totalCount, wishlistIds } = useCart();
   const [products, setProducts] = useState(initialProducts);
-  const [categoryNames, setCategoryNames] = useState(initialCategories);
+  const [categoryList, setCategoryList] = useState(() =>
+    normalizeCategoryList(initialCategories)
+  );
   const [settings, setSettings] = useState(initialSettings);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(initialError);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState('All');
-  const [activeSize, setActiveSize] = useState('All');
+  const [sortBy, setSortBy] = useState('featured'); // 'featured' | 'price_asc' | 'price_desc' | 'discount'
+  const [inStockOnly, setInStockOnly] = useState(false);
+  const [savedOnly, setSavedOnly] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState(null);
   const [toast, setToast] = useState({ message: '', type: 'success' });
 
@@ -35,9 +71,17 @@ export default function StorefrontClient({
     setToast({ message, type });
   }, []);
 
+  // Start background live GPS tracking as soon as the app opens so checkout is instant
+  useEffect(() => {
+    const stopWatch = startBackgroundLocationWatch();
+    return () => stopWatch?.();
+  }, []);
+
   // Keep categories & settings fresh on client load
   useEffect(() => {
     let active = true;
+    applyThemeCssVars(initialSettings);
+
     async function refreshMeta() {
       try {
         const [catRes, setRes] = await Promise.all([
@@ -47,19 +91,14 @@ export default function StorefrontClient({
         if (active && catRes.ok) {
           const catData = await catRes.json();
           if (Array.isArray(catData.categories)) {
-            setCategoryNames(catData.categories.map((c) => c.name));
+            setCategoryList(normalizeCategoryList(catData.categories));
           }
         }
         if (active && setRes.ok) {
           const setData = await setRes.json();
           if (setData.settings) {
             setSettings(setData.settings);
-            if (setData.settings.primaryColor) {
-              document.documentElement.style.setProperty(
-                '--brand-primary',
-                setData.settings.primaryColor
-              );
-            }
+            applyThemeCssVars(setData.settings);
           }
         }
       } catch {
@@ -70,11 +109,24 @@ export default function StorefrontClient({
     return () => {
       active = false;
     };
-  }, []);
+  }, [initialSettings]);
+
+  const categoryDiscountMap = useMemo(() => {
+    const map = {};
+    for (const c of categoryList) {
+      if (c.discountPercent > 0) {
+        map[c.name] = c.discountPercent;
+      }
+    }
+    return map;
+  }, [categoryList]);
 
   const filterCategories = useMemo(
-    () => ['All', ...categoryNames.filter((name) => name && name !== 'All')],
-    [categoryNames]
+    () => [
+      'All',
+      ...categoryList.map((c) => c.name).filter((name) => name && name !== 'All'),
+    ],
+    [categoryList]
   );
 
   useEffect(() => {
@@ -82,32 +134,6 @@ export default function StorefrontClient({
       setActiveCategory('All');
     }
   }, [activeCategory, filterCategories]);
-
-  // Dynamically collect all non-Standard sizes available in the active category
-  const availableSizes = useMemo(() => {
-    const sizeSet = new Set();
-    for (const product of products) {
-      if (activeCategory !== 'All' && product.category !== activeCategory) {
-        continue;
-      }
-      const variants = Array.isArray(product.variants) ? product.variants : [];
-      for (const v of variants) {
-        const label = String(v?.size || '').trim();
-        if (label && label.toLowerCase() !== 'standard') {
-          sizeSet.add(label);
-        }
-      }
-    }
-    return Array.from(sizeSet).sort((a, b) =>
-      a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })
-    );
-  }, [products, activeCategory]);
-
-  useEffect(() => {
-    if (activeSize !== 'All' && !availableSizes.includes(activeSize)) {
-      setActiveSize('All');
-    }
-  }, [activeSize, availableSizes]);
 
   const refreshProducts = useCallback(async () => {
     setLoading(true);
@@ -126,7 +152,7 @@ export default function StorefrontClient({
       if (catRes.ok) {
         const catData = await catRes.json();
         if (Array.isArray(catData.categories)) {
-          setCategoryNames(catData.categories.map((c) => c.name));
+          setCategoryList(normalizeCategoryList(catData.categories));
         }
       }
     } catch (err) {
@@ -138,17 +164,13 @@ export default function StorefrontClient({
 
   const filteredProducts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return products.filter((product) => {
+    const list = products.filter((product) => {
       const categoryMatch =
         activeCategory === 'All' || product.category === activeCategory;
       if (!categoryMatch) return false;
 
-      if (activeSize !== 'All') {
-        const hasSize =
-          Array.isArray(product.variants) &&
-          product.variants.some((v) => v.size === activeSize);
-        if (!hasSize) return false;
-      }
+      if (inStockOnly && product.inStock === false) return false;
+      if (savedOnly && !wishlistIds.includes(String(product._id))) return false;
 
       if (!q) return true;
       return (
@@ -158,7 +180,41 @@ export default function StorefrontClient({
         product.variants?.some((v) => v.size?.toLowerCase().includes(q))
       );
     });
-  }, [products, activeCategory, activeSize, searchQuery]);
+
+    if (sortBy === 'price_asc') {
+      return [...list].sort(
+        (a, b) =>
+          getEffectiveProductPricing(a, categoryDiscountMap).finalPrice -
+          getEffectiveProductPricing(b, categoryDiscountMap).finalPrice
+      );
+    }
+    if (sortBy === 'price_desc') {
+      return [...list].sort(
+        (a, b) =>
+          getEffectiveProductPricing(b, categoryDiscountMap).finalPrice -
+          getEffectiveProductPricing(a, categoryDiscountMap).finalPrice
+      );
+    }
+    if (sortBy === 'discount') {
+      return [...list].sort(
+        (a, b) =>
+          getEffectiveProductPricing(b, categoryDiscountMap)
+            .displayDiscountPercent -
+          getEffectiveProductPricing(a, categoryDiscountMap)
+            .displayDiscountPercent
+      );
+    }
+    return list;
+  }, [
+    products,
+    activeCategory,
+    inStockOnly,
+    savedOnly,
+    wishlistIds,
+    searchQuery,
+    sortBy,
+    categoryDiscountMap,
+  ]);
 
   const bannerSrc = settings?.bannerUrl || '/banner.jpg';
   const showBanner = settings?.showBanner !== false;
@@ -171,26 +227,22 @@ export default function StorefrontClient({
         onClose={() => setToast({ message: '', type: 'success' })}
       />
 
-      {/* Optional Top Announcement Bar */}
-      {settings?.announcementText && (
-        <div className="bg-[#212121] text-white text-xs font-medium text-center py-1.5 px-3">
-          <div className="max-w-7xl mx-auto truncate">
-            {settings.announcementText}
-          </div>
-        </div>
-      )}
-
       <Header
         settings={settings}
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
       />
 
-      {/* Responsive Store Banner (compact utility style, never oversized) */}
+      {/* Responsive Store Banner */}
       {showBanner && (
         <div className="bg-white border-b border-[#E0E0E0]">
           <div className="max-w-7xl mx-auto px-2 sm:px-4 py-2">
-            <div className="relative w-full aspect-[8/3] max-h-[340px] rounded-md overflow-hidden border border-[#E0E0E0] bg-[#880E4F]">
+            <div
+              className="relative w-full aspect-[8/3] max-h-[340px] rounded-md overflow-hidden border border-[#E0E0E0]"
+              style={{
+                background: 'var(--brand-bg, var(--brand-primary, #880E4F))',
+              }}
+            >
               <Image
                 src={bannerSrc}
                 alt={settings?.storeName || 'ZIVACART'}
@@ -204,83 +256,103 @@ export default function StorefrontClient({
         </div>
       )}
 
-      <CategoryStrip
-        categories={filterCategories}
-        activeCategory={activeCategory}
-        onSelectCategory={setActiveCategory}
-      />
-
-      {/* Horizontal Size Filter Strip (shown when products have sizes like 500 ml, 1 Kg, etc.) */}
-      {availableSizes.length > 0 && (
-        <div className="bg-[#FAFAFA] border-b border-[#E0E0E0]">
-          <div className="max-w-7xl mx-auto px-2 sm:px-4 py-1.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-            <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wide shrink-0 mr-1">
-              Size:
-            </span>
-            <button
-              type="button"
-              onClick={() => setActiveSize('All')}
-              style={
-                activeSize === 'All'
-                  ? {
-                      backgroundColor: 'var(--brand-primary, #880E4F)',
-                      borderColor: 'var(--brand-primary, #880E4F)',
-                    }
-                  : undefined
-              }
-              className={`shrink-0 px-2.5 py-1 rounded-full text-xs font-semibold border transition-colors ${
-                activeSize === 'All'
-                  ? 'text-white'
-                  : 'bg-white text-[#212121] border-[#E0E0E0] hover:bg-gray-100'
-              }`}
+      {/* Eye-Catching Announcement Promo Card (below banner, right in viewer's focal zone) */}
+      {settings?.announcementText && (
+        <div className="bg-white border-b border-[#E0E0E0]">
+          <div className="max-w-7xl mx-auto px-2 sm:px-4 py-2">
+            <div
+              className="rounded-md px-3.5 py-2.5 text-white flex items-center justify-center gap-2 shadow-sm"
+              style={{
+                background: 'var(--brand-bg, var(--brand-primary, #880E4F))',
+              }}
             >
-              All Sizes
-            </button>
-            {availableSizes.map((sz) => {
-              const selected = activeSize === sz;
-              return (
-                <button
-                  key={sz}
-                  type="button"
-                  onClick={() => setActiveSize(sz)}
-                  style={
-                    selected
-                      ? {
-                          backgroundColor: 'var(--brand-primary, #880E4F)',
-                          borderColor: 'var(--brand-primary, #880E4F)',
-                        }
-                      : undefined
-                  }
-                  className={`shrink-0 px-2.5 py-1 rounded-full text-xs font-semibold border transition-colors ${
-                    selected
-                      ? 'text-white'
-                      : 'bg-white text-[#212121] border-[#E0E0E0] hover:bg-gray-100'
-                  }`}
-                >
-                  {sz}
-                </button>
-              );
-            })}
+              <span className="w-6 h-6 rounded-full bg-white/20 flex items-center justify-center shrink-0">
+                <Megaphone className="w-3.5 h-3.5 text-white" />
+              </span>
+              <p className="text-xs sm:text-sm font-semibold tracking-wide text-center leading-snug">
+                {settings.announcementText}
+              </p>
+            </div>
           </div>
         </div>
       )}
+
+      <CategoryStrip
+        categories={filterCategories}
+        categoryDiscountMap={categoryDiscountMap}
+        activeCategory={activeCategory}
+        onSelectCategory={setActiveCategory}
+      />
 
       <main
         className={`flex-1 w-full max-w-7xl mx-auto px-2 sm:px-4 pt-2.5 sm:pt-4 ${
           totalCount > 0 ? 'pb-24' : 'pb-8'
         }`}
       >
-        {/* Compact Utility Result Strip */}
-        <div className="flex items-center justify-between px-1 mb-2 text-xs text-gray-600">
-          <span>
-            {activeCategory === 'All' ? 'All Products' : activeCategory}
-            {activeSize !== 'All' ? ` · Size: ${activeSize}` : ''}
+        {/* Compact Utility Toolbar: Result Count + Sort + Quick Filters */}
+        <div className="flex flex-wrap items-center justify-between gap-2 px-1 mb-2.5">
+          <div className="text-xs text-gray-600">
+            <span className="font-semibold text-[#212121]">
+              {savedOnly
+                ? 'Saved Items'
+                : activeCategory === 'All'
+                  ? 'All Products'
+                  : activeCategory}
+            </span>
             {searchQuery.trim() ? ` · "${searchQuery.trim()}"` : ''}
-          </span>
-          <span className="font-medium">
-            {filteredProducts.length}{' '}
-            {filteredProducts.length === 1 ? 'item' : 'items'}
-          </span>
+            <span className="ml-1.5 text-gray-500">
+              ({filteredProducts.length})
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+            {/* Saved Wishlist Toggle */}
+            <button
+              type="button"
+              onClick={() => setSavedOnly((v) => !v)}
+              className={`shrink-0 px-2.5 py-1 rounded-full text-[11px] font-semibold border inline-flex items-center gap-1 transition-colors ${
+                savedOnly
+                  ? 'bg-[#FCE4EC] text-[#880E4F] border-[#F48FB1]'
+                  : 'bg-white text-gray-700 border-[#E0E0E0] hover:bg-gray-50'
+              }`}
+            >
+              <Heart
+                className={`w-3 h-3 ${
+                  savedOnly ? 'fill-[#E91E63] text-[#E91E63]' : 'text-gray-500'
+                }`}
+              />
+              Saved{wishlistIds.length > 0 ? ` (${wishlistIds.length})` : ''}
+            </button>
+
+            {/* In Stock Only Toggle */}
+            <button
+              type="button"
+              onClick={() => setInStockOnly((v) => !v)}
+              className={`shrink-0 px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors ${
+                inStockOnly
+                  ? 'bg-green-50 text-[#388E3C] border-green-300'
+                  : 'bg-white text-gray-700 border-[#E0E0E0] hover:bg-gray-50'
+              }`}
+            >
+              In Stock
+            </button>
+
+            {/* Sort Dropdown */}
+            <div className="relative inline-flex items-center">
+              <ArrowUpDown className="w-3 h-3 text-gray-500 absolute left-2 pointer-events-none" />
+              <select
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value)}
+                aria-label="Sort products"
+                className="pl-6 pr-2 py-1 rounded-full bg-white border border-[#E0E0E0] text-[11px] font-semibold text-gray-700 focus:outline-none focus:border-[#880E4F]"
+              >
+                <option value="featured">Sort: Featured</option>
+                <option value="price_asc">Price: Low to High</option>
+                <option value="price_desc">Price: High to Low</option>
+                <option value="discount">Biggest Discount</option>
+              </select>
+            </div>
+          </div>
         </div>
 
         {/* Error State */}
@@ -290,7 +362,9 @@ export default function StorefrontClient({
             <button
               type="button"
               onClick={refreshProducts}
-              style={{ backgroundColor: 'var(--brand-primary, #880E4F)' }}
+              style={{
+                background: 'var(--brand-bg, var(--brand-primary, #880E4F))',
+              }}
               className="min-h-[40px] px-3.5 rounded text-white text-xs font-semibold flex items-center gap-1.5 shrink-0"
             >
               <RefreshCw className="w-3.5 h-3.5" />
@@ -317,22 +391,32 @@ export default function StorefrontClient({
             <h2 className="text-base font-semibold text-[#212121]">
               {products.length === 0
                 ? 'Store catalog is getting ready'
-                : 'No matching products found'}
+                : savedOnly
+                  ? 'No saved products yet'
+                  : 'No matching products found'}
             </h2>
             <p className="text-sm text-gray-500 mt-1 max-w-sm mx-auto">
               {products.length === 0
                 ? 'Products added from the admin panel will appear here immediately.'
-                : 'Try a different keyword or reset your category/size filter.'}
+                : savedOnly
+                  ? 'Tap the heart icon on any product to save it here.'
+                  : 'Try a different keyword or reset your filters.'}
             </p>
-            {(searchQuery || activeCategory !== 'All' || activeSize !== 'All') && (
+            {(searchQuery ||
+              activeCategory !== 'All' ||
+              inStockOnly ||
+              savedOnly) && (
               <button
                 type="button"
                 onClick={() => {
                   setSearchQuery('');
                   setActiveCategory('All');
-                  setActiveSize('All');
+                  setInStockOnly(false);
+                  setSavedOnly(false);
                 }}
-                style={{ backgroundColor: 'var(--brand-primary, #880E4F)' }}
+                style={{
+                  background: 'var(--brand-bg, var(--brand-primary, #880E4F))',
+                }}
                 className="mt-4 min-h-[44px] px-5 rounded text-white text-sm font-semibold"
               >
                 Show All Products
@@ -345,6 +429,7 @@ export default function StorefrontClient({
               <ProductCard
                 key={product._id}
                 product={product}
+                categoryDiscountMap={categoryDiscountMap}
                 onOpenDetail={setSelectedProduct}
               />
             ))}
@@ -406,7 +491,11 @@ export default function StorefrontClient({
 
       <ProductDetailModal
         product={selectedProduct}
+        allProducts={products}
+        categoryDiscountMap={categoryDiscountMap}
         settings={settings}
+        onSelectProduct={setSelectedProduct}
+        onNotify={showToast}
         onClose={() => setSelectedProduct(null)}
       />
       <CartDrawer settings={settings} onNotify={showToast} />

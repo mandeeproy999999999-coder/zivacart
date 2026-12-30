@@ -70,6 +70,10 @@ export async function PUT(request) {
       updates.announcementText = String(body.announcementText).trim().slice(0, 180);
     }
 
+    if (body.themeType !== undefined) {
+      updates.themeType = body.themeType === 'gradient' ? 'gradient' : 'solid';
+    }
+
     if (body.primaryColor !== undefined) {
       const hex = String(body.primaryColor).trim();
       if (!/^#[0-9A-Fa-f]{6}$/.test(hex)) {
@@ -79,6 +83,24 @@ export async function PUT(request) {
         );
       }
       updates.primaryColor = hex;
+    }
+
+    if (body.secondaryColor !== undefined) {
+      const hex = String(body.secondaryColor).trim();
+      if (!/^#[0-9A-Fa-f]{6}$/.test(hex)) {
+        return NextResponse.json(
+          { error: 'Secondary gradient color must be a valid hex code (e.g., #E91E63).' },
+          { status: 400 }
+        );
+      }
+      updates.secondaryColor = hex;
+    }
+
+    if (body.gradientAngle !== undefined) {
+      const angle = Number(body.gradientAngle);
+      if (Number.isFinite(angle)) {
+        updates.gradientAngle = Math.max(0, Math.min(360, Math.round(angle)));
+      }
     }
 
     if (body.showBanner !== undefined) {
@@ -133,7 +155,6 @@ export async function PUT(request) {
       updates.copyrightText = String(body.copyrightText).trim().slice(0, 140);
     }
 
-    // Handle logo replacement or removal with Cloudinary cleanup
     const oldLogoPublicId = existing.logoPublicId;
     if (body.logoUrl !== undefined) {
       updates.logoUrl = String(body.logoUrl || '').trim();
@@ -145,7 +166,6 @@ export async function PUT(request) {
       }
     }
 
-    // Handle banner replacement or removal with Cloudinary cleanup
     const oldBannerPublicId = existing.bannerPublicId;
     if (body.bannerUrl !== undefined) {
       updates.bannerUrl = String(body.bannerUrl || '').trim();
@@ -163,7 +183,6 @@ export async function PUT(request) {
       { new: true, runValidators: true }
     ).lean();
 
-    // Immediately revalidate storefront, footer, cart, /c/[slug], and metadata
     revalidatePath('/', 'layout');
 
     return NextResponse.json(

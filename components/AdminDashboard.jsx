@@ -15,6 +15,7 @@ import AddProductTab from '@/components/AddProductTab';
 import MyProductsTab from '@/components/MyProductsTab';
 import StoreSettingsTab from '@/components/StoreSettingsTab';
 import Toast from '@/components/Toast';
+import { applyThemeCssVars } from '@/lib/constants';
 
 export default function AdminDashboard({
   initialAuthenticated = false,
@@ -67,11 +68,16 @@ export default function AdminDashboard({
       const data = await res.json();
       if (res.ok && data.settings) {
         setSettings(data.settings);
+        applyThemeCssVars(data.settings);
       }
     } catch {
       // Keep initial settings
     }
   }, []);
+
+  useEffect(() => {
+    applyThemeCssVars(initialSettings);
+  }, [initialSettings]);
 
   useEffect(() => {
     if (authenticated) {
@@ -85,18 +91,21 @@ export default function AdminDashboard({
     setCategories((prev) => [...prev, newCategory]);
   }, []);
 
+  const handleCategoryUpdated = useCallback((updatedCategory) => {
+    setCategories((prev) =>
+      prev.map((cat) =>
+        cat._id === updatedCategory._id ? updatedCategory : cat
+      )
+    );
+  }, []);
+
   const handleCategoryDeleted = useCallback((deletedId) => {
     setCategories((prev) => prev.filter((cat) => cat._id !== deletedId));
   }, []);
 
   const handleSettingsSaved = useCallback((updatedSettings) => {
     setSettings(updatedSettings);
-    if (updatedSettings?.primaryColor) {
-      document.documentElement.style.setProperty(
-        '--brand-primary',
-        updatedSettings.primaryColor
-      );
-    }
+    applyThemeCssVars(updatedSettings);
   }, []);
 
   async function handleLogout() {
@@ -132,7 +141,9 @@ export default function AdminDashboard({
       {/* Compact Sticky Top Bar */}
       <header
         className="sticky top-0 z-30 text-white shadow-sm"
-        style={{ backgroundColor: 'var(--brand-primary, #880E4F)' }}
+        style={{
+          background: 'var(--brand-bg, var(--brand-primary, #880E4F))',
+        }}
       >
         <div className="max-w-md mx-auto px-4 h-14 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
@@ -174,7 +185,7 @@ export default function AdminDashboard({
         </div>
       </header>
 
-      {/* Main Centered Mobile-First Container (max-w-md on PC, full-width on phone) */}
+      {/* Main Centered Mobile-First Container */}
       <main className="max-w-md mx-auto px-3 pt-4">
         {activeTab === 'add' ? (
           <AddProductTab
@@ -208,7 +219,9 @@ export default function AdminDashboard({
         ) : (
           <StoreSettingsTab
             settings={settings}
+            categories={categories}
             onSettingsSaved={handleSettingsSaved}
+            onCategoryUpdated={handleCategoryUpdated}
             onNotify={showToast}
           />
         )}

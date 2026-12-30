@@ -10,6 +10,7 @@ import {
 } from 'react';
 
 const CART_STORAGE_KEY = 'zivacart_cart_v2';
+const WISHLIST_STORAGE_KEY = 'zivacart_wishlist_v1';
 
 const CartContext = createContext(null);
 
@@ -19,10 +20,11 @@ export function makeCartKey(productId, size = 'Standard') {
 
 export function CartProvider({ children }) {
   const [items, setItems] = useState([]);
+  const [wishlistIds, setWishlistIds] = useState([]);
   const [hydrated, setHydrated] = useState(false);
   const [isCartOpen, setIsCartOpen] = useState(false);
 
-  // Load persisted cart from localStorage on client mount
+  // Load persisted cart & wishlist from localStorage on client mount
   useEffect(() => {
     try {
       const saved = window.localStorage.getItem(CART_STORAGE_KEY);
@@ -47,6 +49,14 @@ export function CartProvider({ children }) {
           setItems(normalized);
         }
       }
+
+      const savedWish = window.localStorage.getItem(WISHLIST_STORAGE_KEY);
+      if (savedWish) {
+        const parsedWish = JSON.parse(savedWish);
+        if (Array.isArray(parsedWish)) {
+          setWishlistIds(parsedWish.map(String));
+        }
+      }
     } catch {
       // Ignore corrupt storage
     } finally {
@@ -54,7 +64,7 @@ export function CartProvider({ children }) {
     }
   }, []);
 
-  // Persist cart to localStorage on every update after hydration
+  // Persist cart
   useEffect(() => {
     if (!hydrated) return;
     try {
@@ -68,57 +78,110 @@ export function CartProvider({ children }) {
     }
   }, [items, hydrated]);
 
-  /**
-   * Adds 1 unit of a specific product + size variant, enforcing per-size stock limit.
-   * Returns { ok: boolean, reason?: string }.
-   */
-  const addItem = useCallback((product, size = 'Standard', availableStock = 99) => {
-    if (!product || !product._id) return { ok: false };
-    const cleanSize = String(size || 'Standard').trim() || 'Standard';
-    const maxStock = Math.max(0, Math.floor(Number(availableStock) || 0));
-    if (maxStock <= 0) return { ok: false, reason: 'Out of stock' };
-
-    const cartKey = makeCartKey(product._id, cleanSize);
-    let blocked = false;
-
-    setItems((prev) => {
-      const existing = prev.find((i) => i.cartKey === cartKey);
-      if (existing) {
-        if (existing.quantity >= maxStock) {
-          blocked = true;
-          return prev;
-        }
-        return prev.map((i) =>
-          i.cartKey === cartKey
-            ? {
-                ...i,
-                maxStock,
-                quantity: Math.min(maxStock, i.quantity + 1),
-              }
-            : i
+  // Persist wishlist
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      if (wishlistIds.length === 0) {
+        window.localStorage.removeItem(WISHLIST_STORAGE_KEY);
+      } else {
+        window.localStorage.setItem(
+          WISHLIST_STORAGE_KEY,
+          JSON.stringify(wishlistIds)
         );
       }
-      return [
-        ...prev,
-        {
-          cartKey,
-          productId: product._id,
-          size: cleanSize,
-          maxStock,
-          title: product.title,
-          price: Number(product.price),
-          mrp: product.mrp ? Number(product.mrp) : null,
-          imageUrl: product.imageUrl,
-          category: product.category,
-          quantity: 1,
-        },
-      ];
-    });
+    } catch {
+      // Ignore storage errors
+    }
+  }, [wishlistIds, hydrated]);
 
-    return blocked
-      ? { ok: false, reason: `Only ${maxStock} left in stock` }
-      : { ok: true };
+  const toggleWishlist = useCallback((productId) => {
+    const id = String(productId || '');
+    if (!id) return;
+    setWishlistIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [id, ...prev]
+    );
   }, []);
+
+  const isWishlisted = useCallback(
+    (productId) => wishlistIds.includes(String(productId || '')),
+    [wishlistIds]
+  );
+
+  /**
+   * Adds 1 unit of a specific product + size variant, enforcing per-size stock limit.
+   * Accepts optional effectivePrice & strikePrice so category-wise discounts apply accurately.
+   */
+  const addItem = useCallback(
+    (
+      product,
+      size = 'Standard',
+      availableStock = 99,
+      effectivePriceOverride,
+      strikePriceOverride
+    ) => {
+      if (!product || !product._id) return { ok: false };
+      const cleanSize = String(size || 'Standard').trim() || 'Standard';
+      const maxStock = Math.max(0, Math.floor(Number(availableStock) || 0));
+      if (maxStock <= 0) return { ok: false, reason: 'Out of stock' };
+
+      const finalPrice =
+        effectivePriceOverride !== undefined &&
+        Number.isFinite(Number(effectivePriceOverride))
+          ? Number(effectivePriceOverride)
+          : Number(product.price);
+      const strikePrice =
+        strikePriceOverride !== undefined
+          ? strikePriceOverride
+          : product.mrp
+            ? Number(product.mrp)
+            : null;
+
+      const cartKey = makeCartKey(product._id, cleanSize);
+      let blocked = false;
+
+      setItems((prev) => {
+        const existing = prev.find((i) => i.cartKey === cartKey);
+        if (existing) {
+          if (existing.quantity >= maxStock) {
+            blocked = true;
+            return prev;
+          }
+          return prev.map((i) =>
+            i.cartKey === cartKey
+              ? {
+                  ...i,
+                  price: finalPrice,
+                  mrp: strikePrice,
+                  maxStock,
+                  quantity: Math.min(maxStock, i.quantity + 1),
+                }
+              : i
+          );
+        }
+        return [
+          ...prev,
+          {
+            cartKey,
+            productId: product._id,
+            size: cleanSize,
+            maxStock,
+            title: product.title,
+            price: finalPrice,
+            mrp: strikePrice,
+            imageUrl: product.imageUrl,
+            category: product.category,
+            quantity: 1,
+          },
+        ];
+      });
+
+      return blocked
+        ? { ok: false, reason: `Only ${maxStock} left in stock` }
+        : { ok: true };
+    },
+    []
+  );
 
   const incrementItem = useCallback((cartKey, availableStockOverride) => {
     setItems((prev) =>
@@ -148,7 +211,6 @@ export function CartProvider({ children }) {
     setItems((prev) => prev.filter((i) => i.cartKey !== cartKey));
   }, []);
 
-  // Synchronously clear localStorage as well as React state so immediate redirects never leave stale items
   const clearCart = useCallback(() => {
     setItems([]);
     try {
@@ -191,6 +253,7 @@ export function CartProvider({ children }) {
   const value = useMemo(
     () => ({
       items,
+      wishlistIds,
       hydrated,
       totalCount,
       totalAmount,
@@ -203,9 +266,12 @@ export function CartProvider({ children }) {
       removeItem,
       clearCart,
       getItemQuantity,
+      toggleWishlist,
+      isWishlisted,
     }),
     [
       items,
+      wishlistIds,
       hydrated,
       totalCount,
       totalAmount,
@@ -217,6 +283,8 @@ export function CartProvider({ children }) {
       removeItem,
       clearCart,
       getItemQuantity,
+      toggleWishlist,
+      isWishlisted,
     ]
   );
 
