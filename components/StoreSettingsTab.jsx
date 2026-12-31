@@ -39,6 +39,8 @@ export default function StoreSettingsTab({
     bannerPublicId: settings?.bannerPublicId || '',
     showBanner: settings?.showBanner !== false,
     announcementText: settings?.announcementText || '',
+    announcementSize: settings?.announcementSize || 'md',
+    announcementStyle: settings?.announcementStyle || 'glow',
     themeType: settings?.themeType === 'gradient' ? 'gradient' : 'solid',
     primaryColor: settings?.primaryColor || '#880E4F',
     secondaryColor: settings?.secondaryColor || '#E91E63',
@@ -83,6 +85,8 @@ export default function StoreSettingsTab({
       bannerPublicId: settings.bannerPublicId || '',
       showBanner: settings.showBanner !== false,
       announcementText: settings.announcementText || '',
+      announcementSize: settings.announcementSize || 'md',
+      announcementStyle: settings.announcementStyle || 'glow',
       themeType: settings.themeType === 'gradient' ? 'gradient' : 'solid',
       primaryColor: settings.primaryColor || '#880E4F',
       secondaryColor: settings.secondaryColor || '#E91E63',
@@ -835,8 +839,119 @@ export default function StoreSettingsTab({
             className="w-full min-h-[44px] px-3 rounded border border-[#E0E0E0] text-sm focus:outline-none focus:border-[#880E4F]"
           />
           <p className="text-[11px] text-gray-500 mt-1">
-            Displays prominently right below your store banner
+            Displays as a fancy highlight card right below your store banner
           </p>
+        </div>
+
+        {/* Announcement Font Size & Fancy Style Controls */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-[#FAFAFA] border border-[#E0E0E0] rounded-lg p-3">
+          <div>
+            <label className="block text-[11px] font-bold text-[#212121] mb-1.5">
+              Announcement Text Size
+            </label>
+            <div className="grid grid-cols-3 gap-1">
+              {[
+                { id: 'sm', label: 'Compact' },
+                { id: 'md', label: 'Medium' },
+                { id: 'lg', label: 'Large' },
+              ].map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() =>
+                    setForm((f) => ({ ...f, announcementSize: opt.id }))
+                  }
+                  style={
+                    form.announcementSize === opt.id
+                      ? {
+                          background: getBrandBackground(form),
+                          borderColor: form.primaryColor,
+                        }
+                      : undefined
+                  }
+                  className={`min-h-[34px] rounded text-[11px] font-bold border transition-colors ${
+                    form.announcementSize === opt.id
+                      ? 'text-white'
+                      : 'bg-white text-gray-700 border-[#E0E0E0]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-bold text-[#212121] mb-1.5">
+              Banner Style
+            </label>
+            <div className="grid grid-cols-3 gap-1">
+              {[
+                { id: 'glow', label: 'Glow' },
+                { id: 'festive', label: 'Festive' },
+                { id: 'ribbon', label: 'Ribbon' },
+              ].map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() =>
+                    setForm((f) => ({ ...f, announcementStyle: opt.id }))
+                  }
+                  style={
+                    form.announcementStyle === opt.id
+                      ? {
+                          background: getBrandBackground(form),
+                          borderColor: form.primaryColor,
+                        }
+                      : undefined
+                  }
+                  className={`min-h-[34px] rounded text-[11px] font-bold border transition-colors ${
+                    form.announcementStyle === opt.id
+                      ? 'text-white'
+                      : 'bg-white text-gray-700 border-[#E0E0E0]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Live Announcement Preview */}
+          <div className="sm:col-span-2">
+            <p className="text-[10px] font-semibold uppercase tracking-wide text-gray-500 mb-1">
+              Live Preview
+            </p>
+            <div
+              className={`rounded-lg px-3 py-2 text-center ${
+                form.announcementStyle === 'ribbon'
+                  ? 'border-2 bg-white text-[#212121]'
+                  : 'text-white'
+              }`}
+              style={
+                form.announcementStyle === 'festive'
+                  ? {
+                      background:
+                        'linear-gradient(135deg, #B45309 0%, #D97706 50%, #F59E0B 100%)',
+                    }
+                  : form.announcementStyle === 'ribbon'
+                    ? { borderColor: form.primaryColor }
+                    : { background: getBrandBackground(form) }
+              }
+            >
+              <span
+                className={
+                  form.announcementSize === 'sm'
+                    ? 'text-xs font-bold'
+                    : form.announcementSize === 'lg'
+                      ? 'text-base font-extrabold'
+                      : 'text-sm font-extrabold'
+                }
+              >
+                {form.announcementText || 'Free Delivery above ₹499 · Same-day local delivery!'}
+              </span>
+            </div>
+          </div>
         </div>
 
         <div>

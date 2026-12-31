@@ -70,6 +70,20 @@ export async function PUT(request) {
       updates.announcementText = String(body.announcementText).trim().slice(0, 180);
     }
 
+    if (body.announcementSize !== undefined) {
+      updates.announcementSize = ['sm', 'md', 'lg'].includes(body.announcementSize)
+        ? body.announcementSize
+        : 'md';
+    }
+
+    if (body.announcementStyle !== undefined) {
+      updates.announcementStyle = ['glow', 'festive', 'ribbon'].includes(
+        body.announcementStyle
+      )
+        ? body.announcementStyle
+        : 'glow';
+    }
+
     if (body.themeType !== undefined) {
       updates.themeType = body.themeType === 'gradient' ? 'gradient' : 'solid';
     }

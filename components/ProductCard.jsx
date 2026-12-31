@@ -2,7 +2,7 @@
 
 import { useState, useMemo, useEffect, useRef } from 'react';
 import Image from 'next/image';
-import { Minus, Plus, Heart } from 'lucide-react';
+import { Minus, Plus, Heart, Star } from 'lucide-react';
 import { useCart, makeCartKey } from '@/context/CartContext';
 import { formatINR, getEffectiveProductPricing } from '@/lib/constants';
 
@@ -64,6 +64,8 @@ export default function ProductCard({
 
   const saved = isWishlisted(product._id);
   const currentImgSrc = productImages[activeImageIdx] || product.imageUrl;
+  const hasRating =
+    Number(product.reviewCount) > 0 && Number(product.avgRating) > 0;
 
   function handleTouchStart(e) {
     if (productImages.length <= 1) return;
@@ -96,7 +98,7 @@ export default function ProductCard({
   }
 
   return (
-    <article className="bg-white border border-[#E0E0E0] rounded-md overflow-hidden flex flex-col justify-between">
+    <article className="bg-white border border-[#E0E0E0] rounded-md overflow-hidden flex flex-col justify-between card-interactive">
       {/* Tappable Product Image & Info (Sizes hidden on Home Page — shown inside product) */}
       <div>
         <div
@@ -123,7 +125,7 @@ export default function ProductCard({
               fill
               loading="lazy"
               sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw"
-              className={`object-cover transition-transform duration-200 group-hover:scale-[1.02] ${
+              className={`object-cover transition-transform duration-200 group-hover:scale-[1.03] ${
                 isProductOutOfStock ? 'opacity-60 grayscale-[35%]' : ''
               }`}
             />
@@ -148,7 +150,7 @@ export default function ProductCard({
                 toggleWishlist(product._id);
               }}
               aria-label={saved ? 'Remove from saved' : 'Save product'}
-              className="absolute top-1.5 right-1.5 w-7 h-7 rounded-full bg-white/90 hover:bg-white shadow-sm flex items-center justify-center transition-colors"
+              className="absolute top-1.5 right-1.5 w-7 h-7 rounded-full bg-white/90 hover:bg-white shadow-sm flex items-center justify-center transition-transform active:scale-90"
             >
               <Heart
                 className={`w-3.5 h-3.5 ${
@@ -159,8 +161,19 @@ export default function ProductCard({
               />
             </button>
 
+            {/* Star Rating Pill (when product has reviews) */}
+            {hasRating && (
+              <span className="absolute bottom-1.5 left-1.5 bg-white/95 text-[#212121] text-[10px] font-bold px-1.5 py-0.5 rounded shadow-sm inline-flex items-center gap-0.5">
+                <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-400" />
+                {Number(product.avgRating).toFixed(1)}
+                <span className="text-gray-500 font-normal">
+                  ({product.reviewCount})
+                </span>
+              </span>
+            )}
+
             {productImages.length > 1 && (
-              <div className="absolute bottom-1.5 left-1/2 -translate-x-1/2 flex items-center gap-1 bg-black/40 px-1.5 py-0.5 rounded-full">
+              <div className="absolute bottom-1.5 right-1.5 flex items-center gap-1 bg-black/40 px-1.5 py-0.5 rounded-full">
                 {productImages.map((_, idx) => (
                   <span
                     key={idx}

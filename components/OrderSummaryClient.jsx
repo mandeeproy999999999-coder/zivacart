@@ -12,6 +12,7 @@ import {
   CheckCircle2,
   Loader2,
   AlertTriangle,
+  BarChart3,
 } from 'lucide-react';
 import { formatINR } from '@/lib/constants';
 import Toast from '@/components/Toast';
@@ -68,13 +69,13 @@ export default function OrderSummaryClient({
       setShowConfirmModal(false);
       setToast({
         message: data.alreadySent
-          ? 'Order was already marked sent.'
-          : 'Order marked sent & per-size stock deducted!',
+          ? 'Delivery was already marked done.'
+          : 'Delivery done! Stock updated & recorded in Hisaab Analytics.',
         type: 'success',
       });
     } catch (err) {
       setToast({
-        message: err.message || 'Failed to mark order as sent.',
+        message: err.message || 'Failed to mark delivery done.',
         type: 'error',
       });
     } finally {
@@ -109,7 +110,7 @@ export default function OrderSummaryClient({
       {/* Compact Brand Header */}
       <header
         className="text-white sticky top-0 z-20 shadow-sm"
-        style={{ backgroundColor: 'var(--brand-primary, #880E4F)' }}
+        style={{ background: 'var(--brand-bg, var(--brand-primary, #880E4F))' }}
       >
         <div className="max-w-lg mx-auto px-4 h-14 flex items-center justify-between">
           <div className="flex items-center gap-2 min-w-0">
@@ -135,7 +136,7 @@ export default function OrderSummaryClient({
         </div>
       </header>
 
-      <main className="max-w-lg mx-auto px-3 pt-3 space-y-3">
+      <main className="max-w-lg mx-auto px-3 pt-3 space-y-3 animate-fade-in">
         {/* Packing Progress Banner */}
         <div className="bg-white border border-[#E0E0E0] rounded-md p-3.5">
           <div className="flex items-center justify-between gap-2">
@@ -297,28 +298,42 @@ export default function OrderSummaryClient({
           </div>
         </div>
 
-        {/* Admin-Only Stock Deduction Control */}
+        {/* Admin-Only Delivery Done & Hisaab Recording Control */}
         {isAdmin && (
-          <div className="bg-white border border-[#E0E0E0] rounded-md p-4">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-gray-500 mb-2">
-              Admin Action
+          <div className="bg-white border border-[#E0E0E0] rounded-md p-4 space-y-2.5">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-gray-500">
+              Admin Delivery &amp; Hisaab
             </p>
             {isSent ? (
-              <div className="w-full min-h-[48px] px-4 py-2.5 rounded-md bg-green-50 border border-green-300 text-[#388E3C] flex items-center justify-center gap-2 text-sm font-bold">
-                <CheckCircle2 className="w-5 h-5 shrink-0" />
-                <span>
-                  Order Sent ✓ — Stock Updated
-                  {sentFormatted ? ` (${sentFormatted})` : ''}
-                </span>
+              <div className="space-y-2">
+                <div className="w-full min-h-[48px] px-4 py-2.5 rounded-md bg-green-50 border border-green-300 text-[#388E3C] flex items-center justify-center gap-2 text-sm font-bold">
+                  <CheckCircle2 className="w-5 h-5 shrink-0" />
+                  <span>
+                    Delivery Done ✓ — Stock &amp; Hisaab Updated
+                    {sentFormatted ? ` (${sentFormatted})` : ''}
+                  </span>
+                </div>
+                <Link
+                  href="/admin"
+                  className="w-full min-h-[42px] px-4 rounded-md border border-[#E0E0E0] bg-[#FAFAFA] hover:bg-gray-100 text-xs font-bold text-[#212121] flex items-center justify-center gap-1.5"
+                >
+                  <BarChart3
+                    className="w-4 h-4"
+                    style={{ color: 'var(--brand-primary, #880E4F)' }}
+                  />
+                  View in Admin Hisaab Analytics
+                </Link>
               </div>
             ) : (
               <button
                 type="button"
                 onClick={() => setShowConfirmModal(true)}
-                className="w-full min-h-[50px] px-4 rounded-md bg-[#388E3C] hover:bg-[#2E7D32] active:bg-[#256628] text-white text-sm font-bold flex items-center justify-center gap-2 shadow-sm transition-colors"
+                className="w-full min-h-[52px] px-4 rounded-md bg-[#388E3C] hover:bg-[#2E7D32] active:bg-[#256628] text-white text-sm font-bold flex items-center justify-center gap-2.5 shadow-sm transition-colors"
               >
-                <CheckCircle2 className="w-5 h-5" />
-                Order Sent &amp; Deduct Stock
+                <span className="w-5 h-5 rounded border-2 border-white/90 flex items-center justify-center shrink-0">
+                  <Check className="w-3.5 h-3.5 stroke-[3]" />
+                </span>
+                Tick Delivery Done · Deduct Stock &amp; Save Hisaab
               </button>
             )}
           </div>
@@ -342,13 +357,13 @@ export default function OrderSummaryClient({
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Confirm order sent"
-          className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+          aria-label="Confirm delivery done"
+          className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 animate-fade-in"
           onClick={() => !markingSent && setShowConfirmModal(false)}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm bg-white rounded-lg p-5 shadow-xl space-y-4"
+            className="w-full max-w-sm bg-white rounded-lg p-5 shadow-xl space-y-4 animate-pop-in"
           >
             <div className="flex items-start gap-3">
               <div className="w-10 h-10 rounded-full bg-green-50 text-[#388E3C] flex items-center justify-center shrink-0">
@@ -356,11 +371,12 @@ export default function OrderSummaryClient({
               </div>
               <div>
                 <h2 className="text-base font-bold text-[#212121]">
-                  Confirm Order Sent
+                  Confirm Delivery Done
                 </h2>
                 <p className="text-xs text-gray-600 mt-1 leading-relaxed">
-                  Mark this order as sent and reduce stock for these items? This
-                  action can only be applied once.
+                  Mark this order as delivered, deduct per-size stock, and
+                  permanently add <strong>{formatINR(cart.grandTotal)}</strong>{' '}
+                  to your Admin Hisaab Analytics?
                 </p>
               </div>
             </div>
@@ -383,10 +399,10 @@ export default function OrderSummaryClient({
                 {markingSent ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" />
-                    Updating...
+                    Saving...
                   </>
                 ) : (
-                  'Yes, Deduct Stock'
+                  'Yes, Done ✓'
                 )}
               </button>
             </div>

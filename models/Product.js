@@ -94,6 +94,17 @@ const ProductSchema = new mongoose.Schema(
       default: true,
       index: true,
     },
+    avgRating: {
+      type: Number,
+      default: 0,
+      min: 0,
+      max: 5,
+    },
+    reviewCount: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
   },
   {
     timestamps: true,
@@ -105,7 +116,7 @@ ProductSchema.index({ createdAt: -1 });
 
 /**
  * Backward-compatible helper: guarantees every product has a clean images array,
- * primary imageUrl, clean variants array, and accurate inStock flag.
+ * primary imageUrl, clean variants array, rating summary, and accurate inStock flag.
  */
 export function normalizeProduct(doc) {
   if (!doc) return null;
@@ -163,6 +174,8 @@ export function normalizeProduct(doc) {
     images,
     variants,
     inStock,
+    avgRating: Number(plain.avgRating) || 0,
+    reviewCount: Math.max(0, Math.floor(Number(plain.reviewCount) || 0)),
     createdAt: plain.createdAt ? new Date(plain.createdAt).toISOString() : null,
     updatedAt: plain.updatedAt ? new Date(plain.updatedAt).toISOString() : null,
   };

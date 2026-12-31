@@ -7,12 +7,14 @@ import {
   PlusCircle,
   Package,
   Settings,
+  BarChart3,
   LogOut,
   ExternalLink,
 } from 'lucide-react';
 import AdminLogin from '@/components/AdminLogin';
 import AddProductTab from '@/components/AddProductTab';
 import MyProductsTab from '@/components/MyProductsTab';
+import AnalyticsTab from '@/components/AnalyticsTab';
 import StoreSettingsTab from '@/components/StoreSettingsTab';
 import Toast from '@/components/Toast';
 import { applyThemeCssVars } from '@/lib/constants';
@@ -22,7 +24,7 @@ export default function AdminDashboard({
   initialSettings = {},
 }) {
   const [authenticated, setAuthenticated] = useState(initialAuthenticated);
-  const [activeTab, setActiveTab] = useState('add'); // 'add' | 'list' | 'settings'
+  const [activeTab, setActiveTab] = useState('add'); // 'add' | 'list' | 'analytics' | 'settings'
   const [products, setProducts] = useState([]);
   const [loadingProducts, setLoadingProducts] = useState(false);
   const [categories, setCategories] = useState([]);
@@ -130,6 +132,13 @@ export default function AdminDashboard({
   const storeName = settings?.storeName || 'ZIVACART';
   const logoSrc = settings?.logoUrl || '/logo.png';
 
+  const tabs = [
+    { id: 'add', label: 'Add', icon: PlusCircle },
+    { id: 'list', label: `Products (${products.length})`, icon: Package },
+    { id: 'analytics', label: 'Hisaab', icon: BarChart3 },
+    { id: 'settings', label: 'Settings', icon: Settings },
+  ];
+
   return (
     <div className="min-h-screen bg-[#F1F3F6] pb-24">
       <Toast
@@ -216,6 +225,8 @@ export default function AdminDashboard({
             }}
             onNotify={showToast}
           />
+        ) : activeTab === 'analytics' ? (
+          <AnalyticsTab onNotify={showToast} />
         ) : (
           <StoreSettingsTab
             settings={settings}
@@ -227,74 +238,39 @@ export default function AdminDashboard({
         )}
       </main>
 
-      {/* Fixed Bottom 3-Tab Navigation Bar */}
+      {/* Fixed Bottom 4-Tab Navigation Bar */}
       <nav
         aria-label="Admin tabs"
         className="fixed bottom-0 inset-x-0 z-30 bg-white border-t border-[#E0E0E0] pb-safe shadow-[0_-2px_8px_rgba(0,0,0,0.06)]"
       >
-        <div className="max-w-md mx-auto grid grid-cols-3">
-          <button
-            type="button"
-            onClick={() => setActiveTab('add')}
-            style={
-              activeTab === 'add'
-                ? {
-                    color: 'var(--brand-primary, #880E4F)',
-                    borderTopColor: 'var(--brand-primary, #880E4F)',
-                  }
-                : undefined
-            }
-            className={`min-h-[58px] flex flex-col items-center justify-center gap-1 text-[11px] font-bold transition-colors border-t-2 ${
-              activeTab === 'add'
-                ? 'bg-gray-50'
-                : 'text-gray-500 border-transparent hover:text-gray-800'
-            }`}
-          >
-            <PlusCircle className="w-5 h-5" />
-            Add Product
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('list')}
-            style={
-              activeTab === 'list'
-                ? {
-                    color: 'var(--brand-primary, #880E4F)',
-                    borderTopColor: 'var(--brand-primary, #880E4F)',
-                  }
-                : undefined
-            }
-            className={`min-h-[58px] flex flex-col items-center justify-center gap-1 text-[11px] font-bold transition-colors border-t-2 ${
-              activeTab === 'list'
-                ? 'bg-gray-50'
-                : 'text-gray-500 border-transparent hover:text-gray-800'
-            }`}
-          >
-            <Package className="w-5 h-5" />
-            My Products ({products.length})
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('settings')}
-            style={
-              activeTab === 'settings'
-                ? {
-                    color: 'var(--brand-primary, #880E4F)',
-                    borderTopColor: 'var(--brand-primary, #880E4F)',
-                  }
-                : undefined
-            }
-            className={`min-h-[58px] flex flex-col items-center justify-center gap-1 text-[11px] font-bold transition-colors border-t-2 ${
-              activeTab === 'settings'
-                ? 'bg-gray-50'
-                : 'text-gray-500 border-transparent hover:text-gray-800'
-            }`}
-          >
-            <Settings className="w-5 h-5" />
-            Store Settings
-          </button>
+        <div className="max-w-md mx-auto grid grid-cols-4">
+          {tabs.map((tab) => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                style={
+                  active
+                    ? {
+                        color: 'var(--brand-primary, #880E4F)',
+                        borderTopColor: 'var(--brand-primary, #880E4F)',
+                      }
+                    : undefined
+                }
+                className={`min-h-[58px] flex flex-col items-center justify-center gap-1 text-[10px] font-bold transition-colors border-t-2 px-1 ${
+                  active
+                    ? 'bg-gray-50'
+                    : 'text-gray-500 border-transparent hover:text-gray-800'
+                }`}
+              >
+                <Icon className="w-5 h-5" />
+                <span className="truncate max-w-full">{tab.label}</span>
+              </button>
+            );
+          })}
         </div>
       </nav>
     </div>

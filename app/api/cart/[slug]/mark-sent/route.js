@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import { connectDB } from '@/lib/mongodb';
 import TempCart from '@/models/TempCart';
 import Product, { normalizeProduct } from '@/models/Product';
+import OrderRecord from '@/models/OrderRecord';
 import { getAdminSession } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
@@ -42,7 +43,7 @@ export async function POST(_request, { params }) {
           { status: 404 }
         );
       }
-      // Already marked sent — return idempotently without modifying stock again
+      // Already marked sent — return idempotently without modifying stock or analytics again
       return NextResponse.json(
         {
           alreadySent: true,
@@ -60,6 +61,8 @@ export async function POST(_request, { params }) {
 
     // Group quantities by productId so multiple sizes of the same product update cleanly in one save
     const deductionsByProduct = new Map();
+    const categoryByProductId = new Map();
+
     for (const item of lockedCart.items || []) {
       const pid = String(item.productId || '');
       if (!mongoose.Types.ObjectId.isValid(pid)) continue;
@@ -73,10 +76,12 @@ export async function POST(_request, { params }) {
       sizeMap.set(sizeKey, (sizeMap.get(sizeKey) || 0) + qty);
     }
 
-    // Deduct stock per productId + variant.size (clamped at 0)
+    // Deduct stock per productId + variant.size (clamped at 0) and collect categories for analytics
     for (const [productId, sizeMap] of deductionsByProduct.entries()) {
       const product = await Product.findById(productId);
       if (!product) continue;
+
+      categoryByProductId.set(productId, product.category || 'Uncategorized');
 
       const normalized = normalizeProduct(product);
       const updatedVariants = normalized.variants.map((variant) => {
@@ -94,9 +99,58 @@ export async function POST(_request, { params }) {
       await product.save();
     }
 
+    // Save permanent Hisaab / Analytics OrderRecord (idempotent by cartSlug)
+    const recordItems = (lockedCart.items || []).map((item) => {
+      const pid = String(item.productId || '');
+      const unitPrice = Math.max(0, Number(item.price) || 0);
+      const quantity = Math.max(1, Math.floor(Number(item.quantity) || 1));
+      return {
+        productId: pid,
+        title: String(item.title || 'Product').trim(),
+        category: categoryByProductId.get(pid) || 'Uncategorized',
+        size: String(item.size || 'Standard').trim() || 'Standard',
+        unitPrice,
+        quantity,
+        lineTotal: unitPrice * quantity,
+        imageUrl: String(item.imageUrl || '').trim(),
+      };
+    });
+
+    const totalUnits = recordItems.reduce((sum, it) => sum + it.quantity, 0);
+    const itemsSubtotal = recordItems.reduce((sum, it) => sum + it.lineTotal, 0);
+    const subtotal =
+      lockedCart.subtotal !== undefined
+        ? Math.max(0, Number(lockedCart.subtotal) || 0)
+        : itemsSubtotal;
+    const deliveryCharge = Math.max(0, Number(lockedCart.deliveryCharge) || 0);
+    const packagingCharge = Math.max(0, Number(lockedCart.packagingCharge) || 0);
+    const grandTotal =
+      lockedCart.grandTotal !== undefined
+        ? Math.max(0, Number(lockedCart.grandTotal) || 0)
+        : subtotal + deliveryCharge + packagingCharge;
+
+    await OrderRecord.findOneAndUpdate(
+      { cartSlug: lockedCart.slug },
+      {
+        $setOnInsert: {
+          cartSlug: lockedCart.slug,
+          items: recordItems,
+          totalUnits,
+          subtotal,
+          deliveryCharge,
+          packagingCharge,
+          grandTotal,
+          locationUrl: lockedCart.locationUrl || null,
+          completedAt: sentAt,
+        },
+      },
+      { upsert: true, new: true }
+    );
+
     return NextResponse.json(
       {
         alreadySent: false,
+        analyticsRecorded: true,
         cart: {
           slug: lockedCart.slug,
           isSent: true,
@@ -108,7 +162,7 @@ export async function POST(_request, { params }) {
   } catch (error) {
     console.error('POST /api/cart/[slug]/mark-sent error:', error);
     return NextResponse.json(
-      { error: 'Failed to mark order as sent.' },
+      { error: 'Failed to mark order as delivered.' },
       { status: 500 }
     );
   }

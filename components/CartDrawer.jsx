@@ -154,7 +154,7 @@ export default function CartDrawer({ settings, onNotify }) {
       role="dialog"
       aria-modal="true"
       aria-label="Shopping cart"
-      className="fixed inset-0 z-50 flex items-end md:items-stretch md:justify-end bg-black/50"
+      className="fixed inset-0 z-[95] flex items-end md:items-stretch md:justify-end bg-black/50 animate-fade-in"
       onClick={() => !checkingOut && setIsCartOpen(false)}
     >
       {/* Mobile: Full-Width Bottom Sheet | Desktop: Right-Side Slide-Over Drawer */}

@@ -14,6 +14,8 @@ export const DEFAULT_STORE_SETTINGS = {
   bannerPublicId: '',
   showBanner: true,
   announcementText: '',
+  announcementSize: 'md', // 'sm' | 'md' | 'lg'
+  announcementStyle: 'glow', // 'glow' | 'festive' | 'ribbon'
   themeType: 'solid', // 'solid' | 'gradient'
   primaryColor: '#880E4F',
   secondaryColor: '#E91E63',
@@ -85,6 +87,16 @@ const StoreSettingsSchema = new mongoose.Schema(
       trim: true,
       default: '',
       maxlength: 180,
+    },
+    announcementSize: {
+      type: String,
+      enum: ['sm', 'md', 'lg'],
+      default: 'md',
+    },
+    announcementStyle: {
+      type: String,
+      enum: ['glow', 'festive', 'ribbon'],
+      default: 'glow',
     },
     themeType: {
       type: String,

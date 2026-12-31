@@ -13,10 +13,12 @@ import {
   Heart,
 } from 'lucide-react';
 import Header from '@/components/Header';
+import StoreSidebar from '@/components/StoreSidebar';
 import CategoryStrip from '@/components/CategoryStrip';
 import ProductCard from '@/components/ProductCard';
 import ProductSkeleton from '@/components/ProductSkeleton';
 import ProductDetailModal from '@/components/ProductDetailModal';
+import BottomDiscoverySections from '@/components/BottomDiscoverySections';
 import CartDrawer from '@/components/CartDrawer';
 import StickyCheckoutBar from '@/components/StickyCheckoutBar';
 import Toast from '@/components/Toast';
@@ -45,6 +47,12 @@ function normalizeCategoryList(raw) {
     .filter((c) => c.name);
 }
 
+function getAnnouncementTextClass(size = 'md') {
+  if (size === 'sm') return 'text-xs sm:text-sm font-bold';
+  if (size === 'lg') return 'text-base sm:text-xl font-extrabold tracking-tight';
+  return 'text-[15px] sm:text-lg font-extrabold tracking-tight';
+}
+
 export default function StorefrontClient({
   initialProducts = [],
   initialCategories = [],
@@ -64,6 +72,7 @@ export default function StorefrontClient({
   const [sortBy, setSortBy] = useState('featured'); // 'featured' | 'price_asc' | 'price_desc' | 'discount'
   const [inStockOnly, setInStockOnly] = useState(false);
   const [savedOnly, setSavedOnly] = useState(false);
+  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState(null);
   const [toast, setToast] = useState({ message: '', type: 'success' });
 
@@ -162,6 +171,22 @@ export default function StorefrontClient({
     }
   }, []);
 
+  const handleProductRatingUpdated = useCallback(
+    (productId, avgRating, reviewCount) => {
+      setProducts((prev) =>
+        prev.map((p) =>
+          p._id === productId ? { ...p, avgRating, reviewCount } : p
+        )
+      );
+      setSelectedProduct((prev) =>
+        prev && prev._id === productId
+          ? { ...prev, avgRating, reviewCount }
+          : prev
+      );
+    },
+    []
+  );
+
   const filteredProducts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const list = products.filter((product) => {
@@ -218,6 +243,23 @@ export default function StorefrontClient({
 
   const bannerSrc = settings?.bannerUrl || '/banner.jpg';
   const showBanner = settings?.showBanner !== false;
+  const announcementStyle = settings?.announcementStyle || 'glow';
+  const announcementSize = settings?.announcementSize || 'md';
+
+  const announcementInlineStyle =
+    announcementStyle === 'festive'
+      ? {
+          background:
+            'linear-gradient(135deg, #B45309 0%, #D97706 50%, #F59E0B 100%)',
+        }
+      : announcementStyle === 'ribbon'
+        ? {
+            backgroundColor: '#FFFFFF',
+            borderColor: 'var(--brand-primary, #880E4F)',
+          }
+        : {
+            background: 'var(--brand-bg, var(--brand-primary, #880E4F))',
+          };
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F1F3F6]">
@@ -231,6 +273,28 @@ export default function StorefrontClient({
         settings={settings}
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
+        onOpenMenu={() => setIsSidebarOpen(true)}
+      />
+
+      <StoreSidebar
+        isOpen={isSidebarOpen}
+        onClose={() => setIsSidebarOpen(false)}
+        settings={settings}
+        categories={categoryList}
+        activeCategory={activeCategory}
+        onSelectCategory={(cat) => {
+          setSavedOnly(false);
+          setActiveCategory(cat);
+        }}
+        onSelectDeals={() => {
+          setSavedOnly(false);
+          setActiveCategory('All');
+          setSortBy('discount');
+        }}
+        onSelectSaved={() => {
+          setActiveCategory('All');
+          setSavedOnly(true);
+        }}
       />
 
       {/* Responsive Store Banner */}
@@ -256,22 +320,59 @@ export default function StorefrontClient({
         </div>
       )}
 
-      {/* Eye-Catching Announcement Promo Card (below banner, right in viewer's focal zone) */}
+      {/* Fancy Eye-Catching Announcement Banner (Customizable Size & Style from Admin) */}
       {settings?.announcementText && (
         <div className="bg-white border-b border-[#E0E0E0]">
-          <div className="max-w-7xl mx-auto px-2 sm:px-4 py-2">
+          <div className="max-w-7xl mx-auto px-2 sm:px-4 py-2.5">
             <div
-              className="rounded-md px-3.5 py-2.5 text-white flex items-center justify-center gap-2 shadow-sm"
-              style={{
-                background: 'var(--brand-bg, var(--brand-primary, #880E4F))',
-              }}
+              className={`relative overflow-hidden rounded-xl px-4 py-3 sm:py-3.5 shadow-sm flex items-center justify-center gap-2.5 animate-fade-in ${
+                announcementStyle === 'ribbon'
+                  ? 'border-2 text-[#212121]'
+                  : 'text-white'
+              }`}
+              style={announcementInlineStyle}
             >
-              <span className="w-6 h-6 rounded-full bg-white/20 flex items-center justify-center shrink-0">
-                <Megaphone className="w-3.5 h-3.5 text-white" />
+              {/* Subtle GPU shimmer sweep on dark/festive styles */}
+              {announcementStyle !== 'ribbon' && (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-white/20 to-transparent animate-shimmer-sweep"
+                />
+              )}
+
+              <span
+                className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 relative z-10 ${
+                  announcementStyle === 'ribbon'
+                    ? 'text-white'
+                    : 'bg-white/20 text-white'
+                }`}
+                style={
+                  announcementStyle === 'ribbon'
+                    ? {
+                        background:
+                          'var(--brand-bg, var(--brand-primary, #880E4F))',
+                      }
+                    : undefined
+                }
+              >
+                <Megaphone className="w-4 h-4" />
               </span>
-              <p className="text-xs sm:text-sm font-semibold tracking-wide text-center leading-snug">
-                {settings.announcementText}
-              </p>
+
+              <div className="relative z-10 text-center">
+                <p
+                  className={`${getAnnouncementTextClass(announcementSize)} leading-snug`}
+                >
+                  {settings.announcementText}
+                </p>
+              </div>
+
+              <Sparkles
+                className={`w-4 h-4 shrink-0 relative z-10 hidden sm:block ${
+                  announcementStyle === 'ribbon'
+                    ? 'text-amber-500'
+                    : 'text-white/90'
+                }`}
+              />
             </div>
           </div>
         </div>
@@ -281,7 +382,10 @@ export default function StorefrontClient({
         categories={filterCategories}
         categoryDiscountMap={categoryDiscountMap}
         activeCategory={activeCategory}
-        onSelectCategory={setActiveCategory}
+        onSelectCategory={(cat) => {
+          setSavedOnly(false);
+          setActiveCategory(cat);
+        }}
       />
 
       <main
@@ -377,7 +481,7 @@ export default function StorefrontClient({
         {loading ? (
           <ProductSkeleton count={8} />
         ) : filteredProducts.length === 0 ? (
-          <div className="bg-white border border-[#E0E0E0] rounded-md p-8 sm:p-12 text-center my-2">
+          <div className="bg-white border border-[#E0E0E0] rounded-md p-8 sm:p-12 text-center my-2 animate-fade-in">
             <div className="w-14 h-14 rounded-full bg-[#F1F3F6] flex items-center justify-center mx-auto mb-3">
               {products.length === 0 ? (
                 <Sparkles
@@ -434,6 +538,21 @@ export default function StorefrontClient({
               />
             ))}
           </div>
+        )}
+
+        {/* Bottom Discovery Shelves: Top Discounted, Top Rated, Budget Picks & Category Showcases */}
+        {!loading && products.length > 0 && (
+          <BottomDiscoverySections
+            products={products}
+            categoryList={categoryList}
+            categoryDiscountMap={categoryDiscountMap}
+            onOpenDetail={setSelectedProduct}
+            onSelectCategory={(cat) => {
+              setSavedOnly(false);
+              setSearchQuery('');
+              setActiveCategory(cat);
+            }}
+          />
         )}
       </main>
 
@@ -495,6 +614,7 @@ export default function StorefrontClient({
         categoryDiscountMap={categoryDiscountMap}
         settings={settings}
         onSelectProduct={setSelectedProduct}
+        onProductRatingUpdated={handleProductRatingUpdated}
         onNotify={showToast}
         onClose={() => setSelectedProduct(null)}
       />

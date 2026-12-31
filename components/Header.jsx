@@ -1,10 +1,15 @@
 'use client';
 
 import Image from 'next/image';
-import { Search, ShoppingCart, X } from 'lucide-react';
+import { Search, ShoppingCart, X, Menu } from 'lucide-react';
 import { useCart } from '@/context/CartContext';
 
-export default function Header({ settings, searchQuery, onSearchChange }) {
+export default function Header({
+  settings,
+  searchQuery,
+  onSearchChange,
+  onOpenMenu,
+}) {
   const { totalCount, setIsCartOpen } = useCart();
   const storeName = settings?.storeName || 'ZIVACART';
   const tagline = settings?.tagline || 'Cosmetics & Beauty Store';
@@ -17,34 +22,45 @@ export default function Header({ settings, searchQuery, onSearchChange }) {
         background: 'var(--brand-bg, var(--brand-primary, #880E4F))',
       }}
     >
-      <div className="max-w-7xl mx-auto px-3 sm:px-4">
-        {/* Top Row: Brand + Desktop Inline Search + Cart Badge */}
-        <div className="flex items-center justify-between gap-3 h-14">
-          <a
-            href="/"
-            className="flex items-center gap-2 min-w-0 shrink-0 focus:outline-none"
-          >
-            <div className="relative w-9 h-9 rounded-full bg-white p-0.5 shrink-0 overflow-hidden">
-              <Image
-                src={logoSrc}
-                alt={storeName}
-                fill
-                sizes="36px"
-                className="object-cover rounded-full"
-                priority
-              />
-            </div>
-            <div className="leading-tight min-w-0">
-              <span className="block text-[15px] sm:text-base font-bold tracking-tight truncate">
-                {storeName}
-              </span>
-              {tagline && (
-                <span className="block text-[10px] text-white/85 font-medium tracking-wide truncate">
-                  {tagline}
+      <div className="max-w-7xl mx-auto px-2.5 sm:px-4">
+        {/* Top Row: Menu + Brand + Desktop Inline Search + Cart Badge */}
+        <div className="flex items-center justify-between gap-2 sm:gap-3 h-14">
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 shrink-0">
+            <button
+              type="button"
+              onClick={() => onOpenMenu?.()}
+              aria-label="Open menu"
+              className="w-10 h-10 rounded-md hover:bg-black/15 active:bg-black/25 flex items-center justify-center shrink-0 transition-colors"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+
+            <a
+              href="/"
+              className="flex items-center gap-2 min-w-0 shrink-0 focus:outline-none"
+            >
+              <div className="relative w-9 h-9 rounded-full bg-white p-0.5 shrink-0 overflow-hidden">
+                <Image
+                  src={logoSrc}
+                  alt={storeName}
+                  fill
+                  sizes="36px"
+                  className="object-cover rounded-full"
+                  priority
+                />
+              </div>
+              <div className="leading-tight min-w-0">
+                <span className="block text-[15px] sm:text-base font-bold tracking-tight truncate">
+                  {storeName}
                 </span>
-              )}
-            </div>
-          </a>
+                {tagline && (
+                  <span className="block text-[10px] text-white/85 font-medium tracking-wide truncate">
+                    {tagline}
+                  </span>
+                )}
+              </div>
+            </a>
+          </div>
 
           {/* Desktop Inline Search Bar */}
           <div className="hidden md:flex flex-1 max-w-xl mx-4">
